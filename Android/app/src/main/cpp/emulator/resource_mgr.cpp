@@ -1,3 +1,5 @@
+#include <fcntl.h>
+#include <unistd.h>
 #include "n64_os_types_cpp.h"
 #include "cartz/cartz_core.h"
 #include <android/log.h>
@@ -65,7 +67,11 @@ extern "C" bool Cartz_MountRom(const char* rom_path) {
 
     if (n >= 6 && std::memcmp(magic, "CARTZ2", 6) == 0) {
         CartzInfo info{};
-        CartzStream* s = cartz_stream_open(rom_path, &info);
+        int cartz_fd = ::open(rom_path, O_RDONLY);
+        CartzStream* s = (cartz_fd >= 0) ? cartz_stream_open_fd(cartz_fd, &info) : nullptr;
+        if (cartz_fd >= 0) {
+            ::close(cartz_fd);
+        }
         if (!s) {
             LOGE("Cartz_MountRom failed to open CARTZ2: %s", rom_path);
             return false;
@@ -146,34 +152,6 @@ extern "C" void ResourceMgr_HandleDma(void* dramAddr, u32 devAddr, u32 size) {
     }
 
     // Byte-swap .n64 (word-swapped) or .v64 (halfword-swapped) into big-endian .z64 layout
-    uint64_t aligned_start = off & ~3ULL;
-    uint64_t aligned_end = (off + to_read + 3ULL) & ~3ULL;
-    size_t span = (size_t)(aligned_end - aligned_start);
-    std::vector<uint8_t> tmp(span);
-    if (std::fseek(g_rawFp, (long)aligned_start, SEEK_SET) != 0 ||
-        std::fread(tmp.data(), 1, span, g_rawFp) != span) {
-        std::memset(dst, 0, size);
-        return;
-    }
-
-    for (size_t i = 0; i < to_read; ++i) {
-        uint64_t cur = off + i;
-        uint64_t phys = (g_backingMode == RomBackingMode::RAW_N64) ? (cur ^ 3ULL) : (cur ^ 1ULL);
-        dst[i] = tmp[(size_t)(phys - aligned_start)];
-    }
-}
-    if (to_read < size) {
-        std::memset(dst + to_read, 0, size - to_read);
-    }
-
-    if (g_backingMode == RomBackingMode::RAW_Z64) {
-        if (std::fseek(g_rawFp, (long)off, SEEK_SET) != 0 ||
-            std::fread(dst, 1, to_read, g_rawFp) != to_read) {
-            std::memset(dst, 0, size);
-        }
-        return;
-    }
-
     uint64_t aligned_start = off & ~3ULL;
     uint64_t aligned_end = (off + to_read + 3ULL) & ~3ULL;
     size_t span = (size_t)(aligned_end - aligned_start);

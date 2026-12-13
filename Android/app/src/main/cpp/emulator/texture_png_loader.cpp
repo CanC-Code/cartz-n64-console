@@ -32,7 +32,6 @@ typedef double             f64;
 #endif
 
 extern "C" {
-#include "../../../../../../include/structs.h"
 
 #include <cstdarg>
 static void diag_log(const char* tag, const char* fmt, ...) {
