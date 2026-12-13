@@ -26,7 +26,17 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          gradle assembleDebug --rerun-tasks 2>&1 | tee ../build.log
+          attempt=1
+          max_attempts=4
+          until gradle assembleDebug 2>&1 | tee ../build.log; do
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              exit 1
+            fi
+            sleep_sec=$((attempt * 15))
+            echo "Gradle failed (attempt $attempt/$max_attempts), retrying in ${sleep_sec}s..."
+            attempt=$((attempt + 1))
+            sleep "$sleep_sec"
+          done
       - if: always()
         uses: actions/upload-artifact@v4
         with:
