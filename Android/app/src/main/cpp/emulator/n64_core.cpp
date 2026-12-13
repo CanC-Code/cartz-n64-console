@@ -1,0 +1,248 @@
+#include "n64_os_types_cpp.h"
+#include <android/log.h>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <unistd.h>
+
+#define LOG_TAG "CartZ-VR4300"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+extern "C" {
+    extern uint8_t*  gN64_RDRAM;
+    extern uint32_t* gN64_Reg_Base;
+    extern uint32_t* gN64_PIF_Base;
+    extern uint8_t*  gN64_ROM_Base;
+    extern uint32_t  g_active_fb_offset;
+    extern volatile uint32_t g_bka_frame_gen;
+    extern int32_t gFramebufferWidth;
+    extern int32_t gFramebufferHeight;
+
+    void ResourceMgr_HandleDma(void* dramAddr, uint32_t devAddr, uint32_t size);
+    void N64_TriggerVirtualVBlankInterrupt(void);
+}
+
+static constexpr uint32_t RDRAM_MASK = 0x007FFFFFu; // 8 MB RDRAM
+
+static inline uint32_t be32(const uint8_t* p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+static inline void wr_be32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)(v);
+}
+
+struct VR4300State {
+    uint64_t gpr[32]{};
+    uint64_t hi = 0;
+    uint64_t lo = 0;
+    uint32_t pc = 0;
+    uint32_t next_pc = 0;
+    bool in_delay_slot = false;
+    uint32_t cp0[32]{};
+
+    // PI DMA registers
+    uint32_t pi_dram_addr = 0;
+    uint32_t pi_cart_addr = 0;
+
+    // VI registers
+    uint32_t vi_origin = 0x00100000u;
+    uint32_t vi_width  = 320u;
+};
+
+static VR4300State s_cpu;
+static std::atomic<bool> s_running{false};
+
+static uint32_t mem_read32(uint32_t vaddr) {
+    uint32_t paddr = vaddr & 0x1FFFFFFFu;
+    if (paddr < 0x00800000u) {
+        return be32(gN64_RDRAM + paddr);
+    }
+    if (paddr >= 0x10000000u && paddr < 0x1FC00000u) {
+        uint8_t buf[4] = {0};
+        ResourceMgr_HandleDma(buf, paddr - 0x10000000u, 4);
+        return be32(buf);
+    }
+    if (paddr >= 0x04000000u && paddr < 0x05000000u) {
+        if (paddr == 0x04400004u) return s_cpu.vi_origin;
+        if (paddr == 0x04400008u) return s_cpu.vi_width;
+        if (paddr == 0x04400010u) return (s_cpu.cp0[9] >> 10) % 262u; // VI_CURRENT scanline
+        if (paddr == 0x04600010u) return 0; // PI_STATUS idle
+        if (paddr == 0x04300008u && gN64_Reg_Base) return gN64_Reg_Base[0x00300008 / 4];
+        return 0;
+    }
+    if (paddr >= 0x1FC00000u && paddr < 0x1FC00800u && gN64_PIF_Base) {
+        return gN64_PIF_Base[(paddr - 0x1FC00000u) >> 2];
+    }
+    return 0;
+}
+
+static void mem_write32(uint32_t vaddr, uint32_t val) {
+    uint32_t paddr = vaddr & 0x1FFFFFFFu;
+    if (paddr < 0x00800000u) {
+        wr_be32(gN64_RDRAM + paddr, val);
+        return;
+    }
+    if (paddr == 0x04400004u) { // VI_ORIGIN
+        s_cpu.vi_origin = val & RDRAM_MASK;
+        g_active_fb_offset = s_cpu.vi_origin;
+        g_bka_frame_gen++;
+        return;
+    }
+    if (paddr == 0x04400008u) { // VI_WIDTH
+        if (val >= 160 && val <= 640) {
+            s_cpu.vi_width = val;
+            gFramebufferWidth = (int32_t)val;
+            gFramebufferHeight = (int32_t)((val * 3) / 4);
+        }
+        return;
+    }
+    if (paddr == 0x04600000u) { // PI_DRAM_ADDR
+        s_cpu.pi_dram_addr = val & RDRAM_MASK;
+        return;
+    }
+    if (paddr == 0x04600004u) { // PI_CART_ADDR
+        s_cpu.pi_cart_addr = val;
+        return;
+    }
+    if (paddr == 0x0460000Cu) { // PI_WR_LEN_REG -> trigger Cartridge -> RDRAM DMA
+        uint32_t len = (val & 0x00FFFFFFu) + 1u;
+        uint32_t cart_off = (s_cpu.pi_cart_addr >= 0x10000000u)
+            ? (s_cpu.pi_cart_addr - 0x10000000u)
+            : s_cpu.pi_cart_addr;
+        if ((uint64_t)s_cpu.pi_dram_addr + len <= 0x00800000u) {
+            ResourceMgr_HandleDma(gN64_RDRAM + s_cpu.pi_dram_addr, cart_off, len);
+        }
+        return;
+    }
+}
+
+static void step_vr4300() {
+    uint32_t pc = s_cpu.pc;
+    uint32_t instr = mem_read32(pc);
+    uint32_t next = pc + 4u;
+
+    uint32_t op = (instr >> 26) & 0x3Fu;
+    uint32_t rs = (instr >> 21) & 0x1Fu;
+    uint32_t rt = (instr >> 16) & 0x1Fu;
+    uint32_t rd = (instr >> 11) & 0x1Fu;
+    uint32_t sa = (instr >> 6)  & 0x1Fu;
+    uint32_t fn = instr & 0x3Fu;
+    int16_t  imm = (int16_t)(instr & 0xFFFFu);
+    uint32_t uimm = instr & 0xFFFFu;
+    uint32_t target = (pc & 0xF0000000u) | ((instr & 0x03FFFFFFu) << 2);
+
+    s_cpu.gpr[0] = 0;
+    s_cpu.cp0[9]++; // CP0 Count
+
+    switch (op) {
+        case 0x00: // SPECIAL
+            switch (fn) {
+                case 0x00: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] << sa); break; // SLL
+                case 0x02: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] >> sa); break; // SRL
+                case 0x03: s_cpu.gpr[rd] = (int64_t)((int32_t)s_cpu.gpr[rt] >> sa); break;           // SRA
+                case 0x08: next = (uint32_t)s_cpu.gpr[rs]; break;                                    // JR
+                case 0x09: s_cpu.gpr[rd] = (int64_t)(int32_t)(pc + 8u); next = (uint32_t)s_cpu.gpr[rs]; break; // JALR
+                case 0x20:
+                case 0x21: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] + (uint32_t)s_cpu.gpr[rt]); break; // ADD/ADDU
+                case 0x22:
+                case 0x23: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] - (uint32_t)s_cpu.gpr[rt]); break; // SUB/SUBU
+                case 0x24: s_cpu.gpr[rd] = s_cpu.gpr[rs] & s_cpu.gpr[rt]; break;                     // AND
+                case 0x25: s_cpu.gpr[rd] = s_cpu.gpr[rs] | s_cpu.gpr[rt]; break;                     // OR
+                case 0x26: s_cpu.gpr[rd] = s_cpu.gpr[rs] ^ s_cpu.gpr[rt]; break;                     // XOR
+                case 0x2A: s_cpu.gpr[rd] = ((int64_t)s_cpu.gpr[rs] < (int64_t)s_cpu.gpr[rt]) ? 1 : 0; break; // SLT
+                case 0x2B: s_cpu.gpr[rd] = (s_cpu.gpr[rs] < s_cpu.gpr[rt]) ? 1 : 0; break;           // SLTU
+                default: break;
+            }
+            break;
+        case 0x02: next = target; break;                                                             // J
+        case 0x03: s_cpu.gpr[31] = (int64_t)(int32_t)(pc + 8u); next = target; break;                // JAL
+        case 0x04: if (s_cpu.gpr[rs] == s_cpu.gpr[rt]) next = pc + 4u + ((int32_t)imm << 2); break;  // BEQ
+        case 0x05: if (s_cpu.gpr[rs] != s_cpu.gpr[rt]) next = pc + 4u + ((int32_t)imm << 2); break;  // BNE
+        case 0x08:
+        case 0x09: s_cpu.gpr[rt] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // ADDI/ADDIU
+        case 0x0A: s_cpu.gpr[rt] = ((int64_t)s_cpu.gpr[rs] < (int32_t)imm) ? 1 : 0; break;           // SLTI
+        case 0x0B: s_cpu.gpr[rt] = (s_cpu.gpr[rs] < (uint64_t)(int64_t)imm) ? 1 : 0; break;          // SLTIU
+        case 0x0C: s_cpu.gpr[rt] = s_cpu.gpr[rs] & uimm; break;                                      // ANDI
+        case 0x0D: s_cpu.gpr[rt] = s_cpu.gpr[rs] | uimm; break;                                      // ORI
+        case 0x0E: s_cpu.gpr[rt] = s_cpu.gpr[rs] ^ uimm; break;                                      // XORI
+        case 0x0F: s_cpu.gpr[rt] = (int64_t)(int32_t)(uimm << 16); break;                            // LUI
+        case 0x10: // COP0
+            if (rs == 0x00) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd];                         // MFC0
+            else if (rs == 0x04) s_cpu.cp0[rd] = (uint32_t)s_cpu.gpr[rt];                            // MTC0
+            break;
+        case 0x20: { // LB
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int8_t)gN64_RDRAM[pa];
+            break;
+        }
+        case 0x24: { // LBU
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa < 0x00800000u) s_cpu.gpr[rt] = gN64_RDRAM[pa];
+            break;
+        }
+        case 0x23: s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LW
+        case 0x28: { // SB
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa < 0x00800000u) gN64_RDRAM[pa] = (uint8_t)s_cpu.gpr[rt];
+            break;
+        }
+        case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
+        default: break;
+    }
+
+    s_cpu.gpr[0] = 0;
+    s_cpu.pc = next;
+}
+
+extern "C" void N64Core_BootAndRun(void) {
+    if (!gN64_RDRAM || !gN64_ROM_Base) {
+        LOGE("N64Core_BootAndRun: RDRAM or ROM buffer not initialized");
+        return;
+    }
+
+    uint8_t hdr[0x1000] = {0};
+    ResourceMgr_HandleDma(hdr, 0, 0x1000);
+    std::memcpy(gN64_ROM_Base, hdr, 0x1000);
+
+    uint32_t entry_pc = be32(hdr + 0x08);
+    if ((entry_pc & 0xF0000000u) != 0x80000000u && (entry_pc & 0xF0000000u) != 0xA0000000u) {
+        entry_pc = 0x80000400u;
+    }
+
+    char title[21] = {0};
+    std::memcpy(title, hdr + 0x20, 20);
+    LOGI("Booting N64 Title='%.20s' EntryPC=0x%08X", title, entry_pc);
+
+    // IPL3 standard load: copy 1 MB starting at ROM 0x1000 to RDRAM[entry_pc & 0x7FFFFF]
+    uint32_t load_off = entry_pc & RDRAM_MASK;
+    uint32_t copy_len = 0x00100000u;
+    if (load_off + copy_len > 0x00800000u) {
+        copy_len = 0x00800000u - load_off;
+    }
+    ResourceMgr_HandleDma(gN64_RDRAM + load_off, 0x1000u, copy_len);
+
+    std::memset(&s_cpu, 0, sizeof(s_cpu));
+    s_cpu.pc = entry_pc;
+    s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL; // $sp at top of 8 MB RDRAM
+    s_cpu.cp0[12] = 0x34000000u;           // SR: FR + CU0 + CU1
+
+    s_running.store(true);
+    uint64_t cycles = 0;
+    while (s_running.load()) {
+        for (int i = 0; i < 50000; ++i) {
+            step_vr4300();
+        }
+        cycles += 50000;
+        if ((cycles % 1500000ULL) == 0) {
+            N64_TriggerVirtualVBlankInterrupt();
+            usleep(16000); // ~60 Hz pacing
+        }
+    }
+}

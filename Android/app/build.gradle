@@ -1,0 +1,88 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    packagingOptions {
+        jniLibs {
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+    namespace 'com.dkrwrapper'
+    compileSdk 34
+
+    defaultConfig {
+        ndk {
+            debugSymbolLevel 'FULL'
+        }
+        applicationId "com.dkrwrapper"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+                // Game sources included: EXCLUDE_GAME_SRC=OFF is required for Phase 2
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    // Explicitly mapping assets ensures the manifest binaries are bundled
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            version "3.22.1"
+            path file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    signingConfigs {
+        if (System.getenv("DKR_KEYSTORE_PATH") != null) {
+            release {
+                storeFile file(System.getenv("DKR_KEYSTORE_PATH"))
+                storePassword System.getenv("DKR_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("DKR_KEY_ALIAS")
+                keyPassword System.getenv("DKR_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (System.getenv("DKR_KEYSTORE_PATH") != null) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        prefab true
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.11.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+}
+
+// cache-bust 2026-10-12: force CI to rebuild native

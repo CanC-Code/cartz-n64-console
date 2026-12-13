@@ -1,0 +1,121 @@
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
+#ifndef N64_TYPES_H
+#define N64_TYPES_H
+
+#ifndef _LANGUAGE_C
+#define _LANGUAGE_C
+#endif
+
+// Prevent N64 SDK from defining its own basic types (u8, u32, etc)
+// which would conflict with our ARM64-safe ones below.
+#define _ULTRATYPES_H_
+
+#include <stdint.h>
+#include <stddef.h>
+#include <math.h>
+
+// --- Basic N64 Types (Mapped for ARM64) ---
+typedef uint8_t   u8;
+typedef uint16_t  u16;
+typedef uint32_t  u32;
+typedef volatile uint32_t vu32;
+typedef uint64_t  u64;
+typedef int8_t    s8;
+typedef int16_t   s16;
+typedef int32_t   s32;
+typedef int64_t   s64;
+typedef float     f32;
+typedef double    f64;
+typedef s32       n64_bool;
+
+#ifndef TRUE
+#define TRUE 1
+#endif
+#ifndef FALSE
+#define FALSE 0
+#endif
+
+// --- Bridge Globals ---
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// We include the main SDK headers here. 
+// They will now provide Gfx, Mtx, Vp, and OS structures without clashing.
+#include <ultra64.h>
+#include <PR/sched.h>
+
+typedef struct {
+    uint32_t* screenBuffer;
+    uint32_t frameCount;
+} AndroidBridgeGlobals;
+
+#ifdef __cplusplus
+}
+#endif
+
+// Restore legacy N64 NULL definition for float initializers
+#undef NULL
+#define NULL 0
+
+#endif // N64_TYPES_H
+
+/* Override N64 IO macros for Android - no hardware registers */
+#ifdef IO_READ
+#undef IO_READ
+#endif
+#define IO_READ(addr) (0)
+
+#ifdef IO_WRITE
+#undef IO_WRITE
+#endif
+#define IO_WRITE(addr,data) ((void)0)
+
+/* ------------------------------------------------------------------
+ * Android recomp host-pointer overrides.
+ *
+ * The N64 OS_*_TO_* macros were designed for a 32-bit flat address space
+ * and to map between physical RDRAM and KSEG windows. On the 64-bit host
+ * they corrupt host pointers. Our emulator works entirely in host
+ * pointers, so these become pass-throughs.
+ * ------------------------------------------------------------------ */
+#ifdef OS_PHYSICAL_TO_K0
+#undef OS_PHYSICAL_TO_K0
+#endif
+#ifdef OS_K0_TO_PHYSICAL
+#undef OS_K0_TO_PHYSICAL
+#endif
+#ifdef OS_PHYSICAL_TO_K1
+#undef OS_PHYSICAL_TO_K1
+#endif
+#ifdef OS_K1_TO_PHYSICAL
+#undef OS_K1_TO_PHYSICAL
+#endif
+#ifdef OS_K0_TO_PHYSICAL_PTR
+#undef OS_K0_TO_PHYSICAL_PTR
+#endif
+
+#define OS_PHYSICAL_TO_K0(x)    ((void *)(uintptr_t)(x))
+/* The whole translation pipeline (bka_k0_to_phys → bka_lookup_addr_by_low32 →
+ * Cmd_Mtx) only works if this macro actually calls the shim. Previously it was
+ * identity, so the DL word was just a truncated host pointer and the lookup
+ * never fired. */
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" uint32_t bka_k0_to_phys(void *ptr);
+#else
+extern uint32_t bka_k0_to_phys(void *ptr);
+#endif
+#define OS_K0_TO_PHYSICAL(x)    ((void *)(uintptr_t)bka_k0_to_phys((void *)(x)))
+
+#ifdef __cplusplus
+extern "C" void bka_diag_logfile(const char*);
+#else
+extern void bka_diag_logfile(const char*);
+#endif
+#define OS_PHYSICAL_TO_K1(x)    ((void *)(uintptr_t)(x))
+#define OS_K1_TO_PHYSICAL(x)    ((void *)(uintptr_t)(x))
+#define OS_K0_TO_PHYSICAL_PTR(x) ((void *)(uintptr_t)(x))
