@@ -511,9 +511,6 @@ extern "C" {
         __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
             "RDRAM allocated: %zu bytes (16MB usable + 4KB overflow guard)",
             (size_t)BKA_RDRAM_ALLOC_SIZE);
-
-extern "C" void ResourceMgr_HandleDma(void* dramAddr, uint32_t devAddr, uint32_t size);
-
         ResourceMgr_HandleDma(gN64_ROM_Base, 0, 0x1000);
         __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
             "N64 ROM Header Loaded: ID=%c%c%c%c EntryPC=0x%02X%02X%02X%02X",

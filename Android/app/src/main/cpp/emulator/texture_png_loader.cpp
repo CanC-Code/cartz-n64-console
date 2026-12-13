@@ -54,6 +54,20 @@ static void diag_log(const char* tag, const char* fmt, ...) {
 
 namespace fs = std::filesystem;
 
+#ifndef CARTZ_TEXTURE_HEADER_SHIM
+#define CARTZ_TEXTURE_HEADER_SHIM
+struct TextureHeader {
+    uint16_t width;
+    uint16_t height;
+    uint8_t format;
+    uint8_t size;
+    uint8_t pad[2];
+};
+struct Gfx {
+    uint32_t words[2];
+};
+#endif
+
 static std::unordered_map<uint32_t, TextureHeader*> g_texture_cache_3d = []() {
     std::unordered_map<uint32_t, TextureHeader*> m;
     m.reserve(4096);
