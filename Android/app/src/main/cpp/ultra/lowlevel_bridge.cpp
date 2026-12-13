@@ -453,6 +453,8 @@ extern "C" int bka_is_readable(void* ptr) {
 }
 }
 
+extern "C" void ResourceMgr_HandleDma(void* dramAddr, uint32_t devAddr, uint32_t size);
+
 extern "C" {
 
     void HLE_TriggerN64Event(int event_id);

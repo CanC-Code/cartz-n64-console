@@ -108,6 +108,13 @@ static const uint8_t* s_current_cmd = nullptr;
 #include <dlfcn.h>
 
 #include <cstdarg>
+
+#ifndef CARTZ_DECOMP_RARE_TO_OFFSET_SAFE_STUB
+#define CARTZ_DECOMP_RARE_TO_OFFSET_SAFE_STUB
+static uint32_t decomp_rare_to_offset_safe(const uint8_t* /*src*/, size_t /*src_cap*/, uint8_t* /*dst*/, uint32_t /*dst_cap*/) {
+    return 0;
+}
+#endif
 static void diag_log(const char* tag, const char* fmt, ...) {
 
 
@@ -1784,12 +1791,6 @@ static void Cmd_LoadTile(GfxCommand cmd) {
         if (expected_size >= 512 && expected_size <= 65536) {
             decomp_buf = (uint8_t*)malloc(expected_size);
             if (decomp_buf) {
-#ifndef CARTZ_DECOMP_RARE_TO_OFFSET_SAFE_DECL
-#define CARTZ_DECOMP_RARE_TO_OFFSET_SAFE_DECL
-static uint32_t decomp_rare_to_offset_safe(const uint8_t* /*src*/, size_t /*src_cap*/, uint8_t* /*dst*/, uint32_t /*dst_cap*/) {
-    return 0;
-}
-#endif
                 decomp_size = decomp_rare_to_offset_safe(tex_src, 65536, decomp_buf, expected_size);
                 if (decomp_size > 0) {
                     tex_src = decomp_buf;
