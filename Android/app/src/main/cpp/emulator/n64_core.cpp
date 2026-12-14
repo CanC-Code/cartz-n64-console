@@ -93,6 +93,7 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         s_cpu.vi_origin = val & RDRAM_MASK;
         g_active_fb_offset = s_cpu.vi_origin;
         g_bka_frame_gen++;
+        LOGI("VI_ORIGIN write val=0x%08X -> fb_offset=0x%06X", val, g_active_fb_offset);
         return;
     }
     if (paddr == 0x04400008u) { // VI_WIDTH
@@ -283,7 +284,13 @@ static void step_vr4300() {
             break;
         }
         case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
-        default: break;
+        default: {
+            static uint32_t s_unimpl_logs = 0;
+            if (s_unimpl_logs++ < 25) {
+                LOGE("Unimpl instr=0x%08X op=0x%02X fn=0x%02X at pc=0x%08X", instr, op, fn, pc);
+            }
+            break;
+        }
     }
 
     s_cpu.gpr[0] = 0;
@@ -378,11 +385,16 @@ extern "C" void N64Core_BootAndRun(void) {
 
     s_running.store(true);
     uint64_t cycles = 0;
+    uint32_t log_tick = 0;
     while (s_running.load()) {
         for (int i = 0; i < 50000; ++i) {
             step_vr4300();
         }
         cycles += 50000;
+        if ((log_tick++ % 120) == 0) {
+            LOGI("CPU tick cycles=%llu pc=0x%08X vi_orig=0x%06X fb_ofs=0x%06X",
+                 (unsigned long long)cycles, s_cpu.pc, s_cpu.vi_origin, g_active_fb_offset);
+        }
         if ((cycles % 1500000ULL) == 0) {
             N64_TriggerVirtualVBlankInterrupt();
             usleep(16000); // ~60 Hz pacing
