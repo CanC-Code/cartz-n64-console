@@ -238,7 +238,7 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         s_cpu.vi_origin = val & RDRAM_MASK;
         g_active_fb_offset = s_cpu.vi_origin;
         g_bka_frame_gen++;
-        LOGI("VI_ORIGIN write val=0x%08X -> fb_offset=0x%06X", val, g_active_fb_offset);
+        LOGI("VI_ORIGIN write val=0x%08X -> fb_offset=0x%06X pc=0x%08X ra=0x%08X", val, g_active_fb_offset, s_cpu.pc, (uint32_t)s_cpu.gpr[31]);
         return;
     }
     if (paddr == 0x04400008u) { // VI_WIDTH
