@@ -100,14 +100,7 @@ private boolean engineStarted = false;
             Log.e(TAG, "startForeground DENIED: " + e);
         }
 
-        // Start HTTP server first so Chrome has something to connect to
-catch (Exception e) {
-                Log.e(TAG, "server start failed", e);
-                return START_STICKY;
-            }
-        } else {
-            Log.i(TAG, "r162: server already running, skipping rebind (avoids BindException restart loop)");
-        }
+
 
         // Launch Chrome
         // Skip Chrome when NativeGameActivity (native window launcher) started us.
