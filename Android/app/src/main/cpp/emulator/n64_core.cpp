@@ -504,6 +504,11 @@ static void step_vr4300() {
     uint32_t cause = s_cpu.cp0[13];
     // IE (bit 0) == 1, EXL (bit 1) == 0, ERL (bit 2) == 0, and (Cause.IP & SR.IM) != 0
     if ((sr & 0x00000007u) == 0x00000001u && ((cause & sr & 0x0000FF00u) != 0u)) {
+        static uint32_t s_irq_logs = 0;
+        if (s_irq_logs++ < 15) {
+            LOGI("VR4300 IRQ -> 0x80000180 epc=0x%08X cause=0x%08X sr=0x%08X mi_intr=0x%02X mask=0x%02X",
+                 s_cpu.pc, cause, sr, s_cpu.mi_intr, s_cpu.mi_intr_mask);
+        }
         s_cpu.cp0[14] = s_cpu.pc;                      // EPC = next instruction to execute
         s_cpu.cp0[12] |= 0x00000002u;                  // Set EXL
         s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x7Cu);      // ExcCode = 0 (Interrupt)
@@ -594,9 +599,11 @@ extern "C" void N64Core_BootAndRun(void) {
             LOGI("CPU tick cycles=%llu pc=0x%08X vi_orig=0x%06X fb_ofs=0x%06X",
                  (unsigned long long)cycles, s_cpu.pc, s_cpu.vi_origin, g_active_fb_offset);
         }
-        if ((cycles % 1500000ULL) == 0) {
+        if ((cycles % 250000ULL) == 0) {
+            s_cpu.mi_intr |= 0x08u; // MI_INTR_VI (VBlank)
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x08u;
             N64_TriggerVirtualVBlankInterrupt();
-            usleep(16000); // ~60 Hz pacing
+            usleep(16000); // ~60 Hz VBlank pacing
         }
     }
 }
