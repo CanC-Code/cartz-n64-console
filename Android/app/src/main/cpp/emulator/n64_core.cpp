@@ -300,12 +300,18 @@ static void step_vr4300() {
             int64_t sv = (int64_t)s_cpu.gpr[rs];
             bool cond = false;
             bool link = false;
-            if (rt == 0x00) { cond = (sv < 0); }                  // BLTZ
-            else if (rt == 0x01) { cond = (sv >= 0); }           // BGEZ
-            else if (rt == 0x10) { cond = (sv < 0); link = true; } // BLTZAL
-            else if (rt == 0x11) { cond = (sv >= 0); link = true; } // BGEZAL
+            bool likely = false;
+            if (rt == 0x00) { cond = (sv < 0); }                                 // BLTZ
+            else if (rt == 0x01) { cond = (sv >= 0); }                          // BGEZ
+            else if (rt == 0x02) { cond = (sv < 0); likely = true; }            // BLTZL
+            else if (rt == 0x03) { cond = (sv >= 0); likely = true; }           // BGEZL
+            else if (rt == 0x10) { cond = (sv < 0); link = true; }              // BLTZAL
+            else if (rt == 0x11) { cond = (sv >= 0); link = true; }             // BGEZAL
+            else if (rt == 0x12) { cond = (sv < 0); link = true; likely = true; }  // BLTZALL
+            else if (rt == 0x13) { cond = (sv >= 0); link = true; likely = true; } // BGEZALL
             if (link) s_cpu.gpr[31] = (int64_t)(int32_t)after_slot;
             if (cond) { take_branch = true; branch_target = br_target; }
+            else if (likely) { next_pc = after_slot; }
             break;
         }
         case 0x02: take_branch = true; branch_target = j_target; break; // J
@@ -355,6 +361,22 @@ static void step_vr4300() {
             }
             break;
         }
+        case 0x14: // BEQL
+            if ((int64_t)s_cpu.gpr[rs] == (int64_t)s_cpu.gpr[rt]) { take_branch = true; branch_target = br_target; }
+            else { next_pc = after_slot; }
+            break;
+        case 0x15: // BNEL
+            if ((int64_t)s_cpu.gpr[rs] != (int64_t)s_cpu.gpr[rt]) { take_branch = true; branch_target = br_target; }
+            else { next_pc = after_slot; }
+            break;
+        case 0x16: // BLEZL
+            if ((int64_t)s_cpu.gpr[rs] <= 0) { take_branch = true; branch_target = br_target; }
+            else { next_pc = after_slot; }
+            break;
+        case 0x17: // BGTZL
+            if ((int64_t)s_cpu.gpr[rs] >  0) { take_branch = true; branch_target = br_target; }
+            else { next_pc = after_slot; }
+            break;
         case 0x18:
         case 0x19: s_cpu.gpr[rt] = s_cpu.gpr[rs] + (int64_t)imm; break; // DADDI/DADDIU
         case 0x20: { // LB
