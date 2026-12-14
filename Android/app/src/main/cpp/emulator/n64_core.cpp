@@ -75,7 +75,8 @@ struct VR4300State {
     uint32_t si_dram_addr = 0;
     uint8_t  pif_ram[64]{};
 
-    // SP status
+    // SP DMEM (0x0000..0x0FFF) & IMEM (0x1000..0x1FFF) + status
+    uint8_t  sp_mem[0x2000]{};
     uint32_t sp_status = 0x00000001u; // SP_STATUS_HALT
 
     // VI & MI registers
@@ -166,6 +167,7 @@ static uint32_t mem_read32(uint32_t vaddr) {
         if (s_mmio_rd_logs++ < 30) {
             LOGI("MMIO read paddr=0x%08X pc=0x%08X mi_intr=0x%02X mask=0x%02X", paddr, s_cpu.pc, s_cpu.mi_intr, s_cpu.mi_intr_mask);
         }
+        if (paddr >= 0x04000000u && paddr < 0x04002000u) return be32(&s_cpu.sp_mem[paddr - 0x04000000u]);
         if (paddr == 0x04040010u) return s_cpu.sp_status; // SP_STATUS_REG
         if (paddr == 0x04040014u) return 0; // SP_DMA_FULL
         if (paddr == 0x04040018u) return 0; // SP_DMA_BUSY
@@ -261,6 +263,10 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
             s_cpu.mi_intr &= ~0x10u;
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x10u;
         }
+        return;
+    }
+    if (paddr >= 0x04000000u && paddr < 0x04002000u) {
+        wr_be32(&s_cpu.sp_mem[paddr - 0x04000000u], val);
         return;
     }
     if (paddr == 0x04040010u) { // SP_STATUS_REG
@@ -872,6 +878,7 @@ extern "C" void N64Core_BootAndRun(void) {
     s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL;
     s_cpu.cp0[12] = 0x34000000u; // SR: FR + CU0 + CU1
     s_cpu.sp_status = 0x00000001u;
+    wr_be32(&s_cpu.sp_mem[0x1000], 0x000017D7u); // CIC-6103 IPL3 IMEM[0] signature
 
     if (gN64_RDRAM && (uint64_t)g_active_fb_offset + (320u * 240u * 2u) <= 0x00800000u) {
         uint16_t* fb16 = reinterpret_cast<uint16_t*>(gN64_RDRAM + g_active_fb_offset);
