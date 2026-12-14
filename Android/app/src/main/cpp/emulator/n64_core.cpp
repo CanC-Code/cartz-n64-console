@@ -125,6 +125,14 @@ struct VR4300State {
 static VR4300State s_cpu;
 static std::atomic<bool> s_running{false};
 
+struct BKA_ControllerPad {
+    uint16_t button;
+    int8_t   stick_x;
+    int8_t   stick_y;
+    uint8_t  errno_val;
+};
+extern "C" BKA_ControllerPad gN64_ControllerData[4];
+
 static void process_pif_joybus() {
     // Parse standard N64 PIF Joybus command block in s_cpu.pif_ram
     int idx = 0;
@@ -166,10 +174,13 @@ static void process_pif_joybus() {
         } else if (cmd == 0x01) {
             // Read Controller State
             if (ch == 0 && rx >= 4) {
-                s_cpu.pif_ram[resp_off + 0] = 0x00;
-                s_cpu.pif_ram[resp_off + 1] = 0x00;
-                s_cpu.pif_ram[resp_off + 2] = 0x00;
-                s_cpu.pif_ram[resp_off + 3] = 0x00;
+                uint16_t btns = gN64_ControllerData[0].button;
+                int8_t sx = gN64_ControllerData[0].stick_x;
+                int8_t sy = gN64_ControllerData[0].stick_y;
+                s_cpu.pif_ram[resp_off + 0] = (uint8_t)((btns >> 8) & 0xFFu);
+                s_cpu.pif_ram[resp_off + 1] = (uint8_t)(btns & 0xFFu);
+                s_cpu.pif_ram[resp_off + 2] = (uint8_t)sx;
+                s_cpu.pif_ram[resp_off + 3] = (uint8_t)sy;
             } else {
                 s_cpu.pif_ram[idx + 1] |= 0x80u;
             }
