@@ -543,9 +543,16 @@ static void trigger_vr4300_exception(uint32_t exc_code, uint32_t bad_vaddr, bool
     s_cpu.pc = 0x80000180u;
     s_exc_taken = true;
     static uint32_t s_sync_exc_logs = 0;
-    if (s_sync_exc_logs++ < 25) {
-        LOGI("VR4300 SYNC EXC code=%u epc=0x%08X badvaddr=0x%08X ctx=0x%08X ra=0x%08X",
-             exc_code, exc_pc, bad_vaddr, s_cpu.cp0[4], (uint32_t)s_cpu.gpr[31]);
+    if (s_sync_exc_logs++ < 6) {
+        LOGE("VR4300 SYNC EXC code=%u epc=0x%08X badvaddr=0x%08X ctx=0x%08X k0=0x%08X k1=0x%08X sp=0x%08X ra=0x%08X",
+             exc_code, exc_pc, bad_vaddr, s_cpu.cp0[4],
+             (uint32_t)s_cpu.gpr[26], (uint32_t)s_cpu.gpr[27],
+             (uint32_t)s_cpu.gpr[29], (uint32_t)s_cpu.gpr[31]);
+        LOGE("  VEC180: %08X %08X %08X %08X %08X %08X %08X %08X",
+             be32(gN64_RDRAM + 0x180), be32(gN64_RDRAM + 0x184),
+             be32(gN64_RDRAM + 0x188), be32(gN64_RDRAM + 0x18C),
+             be32(gN64_RDRAM + 0x190), be32(gN64_RDRAM + 0x194),
+             be32(gN64_RDRAM + 0x198), be32(gN64_RDRAM + 0x19C));
     }
 }
 
