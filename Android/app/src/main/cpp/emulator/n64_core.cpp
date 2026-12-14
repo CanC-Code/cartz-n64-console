@@ -195,6 +195,13 @@ static uint32_t mem_read32(uint32_t vaddr) {
 static void mem_write32(uint32_t vaddr, uint32_t val) {
     uint32_t paddr = vaddr & 0x1FFFFFFFu;
     if (paddr < 0x00800000u) {
+        if (paddr == 0x00116750u || paddr == 0x00116770u || paddr == 0x0011A160u || paddr == 0x00119724u) {
+            static uint32_t s_q_logs = 0;
+            if (s_q_logs++ < 25) {
+                LOGI("Q_WR paddr=0x%08X (vaddr=0x%08X) val=0x%08X pc=0x%08X ra=0x%08X",
+                     paddr, 0x80000000u | paddr, val, s_cpu.pc, (uint32_t)s_cpu.gpr[31]);
+            }
+        }
         wr_be32(gN64_RDRAM + paddr, val);
         return;
     }
@@ -801,6 +808,10 @@ static void step_vr4300() {
             LOGE("BAD_PC jump! prev_pc=0x%08X instr=0x%08X -> next_pc=0x%08X ra=0x%08X t9=0x%08X v0=0x%08X a0=0x%08X s1=0x%08X s2=0x%08X",
                  pc, instr, next_pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[25],
                  (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[4], s1, s2);
+            LOGE("  REGS a1=0x%08X a2=0x%08X a3=0x%08X t0=0x%08X t1=0x%08X s0=0x%08X sp=0x%08X",
+                 (uint32_t)s_cpu.gpr[5], (uint32_t)s_cpu.gpr[6], (uint32_t)s_cpu.gpr[7],
+                 (uint32_t)s_cpu.gpr[8], (uint32_t)s_cpu.gpr[9], (uint32_t)s_cpu.gpr[16],
+                 (uint32_t)s_cpu.gpr[29]);
             if (s1 >= 0x80000000u && s1 < 0x807FFFE0u) {
                 LOGE("  *s1 words: [0]=0x%08X [4]=0x%08X [8]=0x%08X [C]=0x%08X [10]=0x%08X [14]=0x%08X",
                      mem_read32(s1), mem_read32(s1+4), mem_read32(s1+8),
