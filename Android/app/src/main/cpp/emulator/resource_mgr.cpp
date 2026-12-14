@@ -114,6 +114,18 @@ extern "C" void Cartz_UnmountRom(void) {
     close_locked();
 }
 
+extern "C" size_t Cartz_GetRomSize(void) {
+    std::lock_guard<std::mutex> lock(g_cartzMutex);
+    if (g_backingMode == RomBackingMode::CARTZ2) {
+        return (size_t)g_cartzInfo.orig_size;
+    }
+    if (g_backingMode != RomBackingMode::NONE) {
+        return (size_t)g_rawSize;
+    }
+    return 0;
+}
+
+
 extern "C" void ResourceMgr_HandleDma(void* dramAddr, u32 devAddr, u32 size) {
     if (!dramAddr || size == 0) return;
     std::lock_guard<std::mutex> lock(g_cartzMutex);

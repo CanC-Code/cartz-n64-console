@@ -578,8 +578,9 @@ extern "C" {
     signed char gVirtualStickX = 0;
     signed char gVirtualStickY = 0;
 
+    extern "C" size_t Cartz_GetRomSize(void);
     size_t resource_rom_size(void) {
-        return 0;
+        return Cartz_GetRomSize();
     }
 
     uintptr_t bka_get_mapped_end(void* ptr) {

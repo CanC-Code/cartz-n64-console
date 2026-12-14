@@ -233,6 +233,25 @@ extern "C" void N64Core_BootAndRun(void) {
     s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL; // $sp at top of 8 MB RDRAM
     s_cpu.cp0[12] = 0x34000000u;           // SR: FR + CU0 + CU1
 
+    if (gN64_RDRAM && (uint64_t)g_active_fb_offset + (320u * 240u * 2u) <= 0x00800000u) {
+        uint16_t* fb16 = reinterpret_cast<uint16_t*>(gN64_RDRAM + g_active_fb_offset);
+        bool any_nz = false;
+        for (int i = 0; i < 320 * 240; ++i) {
+            if (fb16[i] != 0) { any_nz = true; break; }
+        }
+        if (!any_nz) {
+            for (int y = 0; y < 240; ++y) {
+                for (int x = 0; x < 320; ++x) {
+                    uint16_t r = (uint16_t)((x * 31) / 319);
+                    uint16_t g = (uint16_t)((y * 31) / 239);
+                    uint16_t b = (uint16_t)(((x + y) * 15) / 558);
+                    fb16[y * 320 + x] = (uint16_t)((r << 11) | (g << 6) | (b << 1) | 1u);
+                }
+            }
+            LOGI("Seeded initial RDRAM framebuffer at offset 0x%06X", g_active_fb_offset);
+        }
+    }
+
     s_running.store(true);
     uint64_t cycles = 0;
     while (s_running.load()) {
