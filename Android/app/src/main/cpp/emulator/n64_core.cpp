@@ -957,6 +957,17 @@ extern "C" void N64Core_BootAndRun(void) {
             step_vr4300();
         }
         cycles += 50000;
+        if ((log_tick % 120) == 1) {
+            uint32_t nz_280 = 0, nz_420 = 0;
+            for (uint32_t off = 0; off < 0x400u; off += 4u) {
+                if (be32(gN64_RDRAM + 0x000280u + off) != 0u) nz_280++;
+                if (be32(gN64_RDRAM + 0x420000u + off) != 0u) nz_420++;
+            }
+            LOGI("FB_PROBE cycles=%llu w@0280=0x%08X (nz1K=%u) w@420000=0x%08X (nz1K=%u)",
+                 (unsigned long long)cycles,
+                 be32(gN64_RDRAM + 0x000280u), nz_280,
+                 be32(gN64_RDRAM + 0x420000u), nz_420);
+        }
         if ((log_tick++ % 120) == 0) {
             LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
                  (unsigned long long)cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
