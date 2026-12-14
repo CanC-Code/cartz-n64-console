@@ -801,6 +801,14 @@ static void step_vr4300() {
         next_pc = branch_target;
     }
 
+    if (pc == 0x800CCDA0u) {
+        static uint32_t s_th_logs = 0;
+        if (s_th_logs++ < 10) {
+            LOGI("TH_CREATE a0=0x%08X a1=0x%08X ra=0x%08X cnt=0x%08X",
+                 (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5],
+                 (uint32_t)s_cpu.gpr[31], s_cpu.cp0[9]);
+        }
+    }
     if (pc == 0x800D3788u) {
         static uint32_t s_brk_logs = 0;
         if (s_brk_logs++ < 10) {
