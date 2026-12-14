@@ -101,12 +101,7 @@ private boolean engineStarted = false;
         }
 
         // Start HTTP server first so Chrome has something to connect to
-        if (server == null) {
-            try {
-Thread t = new Thread(() -> server.serve(), "BKA-Stream-Accept");
-                t.setDaemon(true);
-                t.start();
-            } catch (Exception e) {
+catch (Exception e) {
                 Log.e(TAG, "server start failed", e);
                 return START_STICKY;
             }
@@ -132,8 +127,6 @@ Thread t = new Thread(() -> server.serve(), "BKA-Stream-Accept");
             Log.e(TAG, "chrome launch failed", e);
         }
         }
-
-        // Register for OtrService broadcasts
         IntentFilter f = new IntentFilter();
         f.addAction("com.cartz.console.ACTION_COMPLETE");
         f.addAction("com.cartz.console.ACTION_ERROR");
@@ -200,8 +193,7 @@ Thread t = new Thread(() -> server.serve(), "BKA-Stream-Accept");
 
     private void launchExtraction(File rom) {
         extractionLaunched = true;
-        Intent svc = new Intent(this, OtrService.class);
-        svc.putExtra("uri", Uri.fromFile(rom).toString());
+svc.putExtra("uri", Uri.fromFile(rom).toString());
         svc.putExtra("outDir", getFilesDir().getAbsolutePath());
         svc.putExtra("version", "us");
         if (Build.VERSION.SDK_INT >= 26) {
