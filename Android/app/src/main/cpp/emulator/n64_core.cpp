@@ -1,4 +1,5 @@
 #include "n64_os_types_cpp.h"
+#include "gfx_interpreter.h"
 #include <android/log.h>
 #include <atomic>
 #include <cmath>
@@ -96,6 +97,7 @@ struct VR4300State {
     uint32_t sp_status    = 0x00000001u; // SP_STATUS_HALT
     uint32_t sp_mem_addr  = 0;
     uint32_t sp_dram_addr = 0;
+    uint32_t sp_task_type = 0;
     uint64_t sp_done_cyc  = 0;
 
     // VI & MI registers (NTSC 60Hz: 262.5 lines/field, ~5952 CPU cycles/line)
@@ -421,11 +423,36 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if (val & 0x100u) s_cpu.sp_status |= 0x40u; // set INTR_ON_BREAK
         if (val & 0x200u) s_cpu.sp_status &= ~0x80u;
         if (val & 0x400u) s_cpu.sp_status |=  0x80u;
-        // When RSP task starts (clear halt), schedule task completion in RCP cycles
+        // When RSP task starts (clear halt), execute Gfx/Audio task & schedule completion
         if ((val & 0x01u) && !(val & 0x02u)) {
-            uint32_t task_type = be32(&s_cpu.sp_mem[0x0FC0u]);
-            LOGI("RSP TASK START type=%u pc=0x%08X", task_type, s_cpu.pc);
-            s_cpu.sp_done_cyc = s_cpu.master_cycles + 4500ULL;
+            uint32_t task_type  = be32(&s_cpu.sp_mem[0x0FC0u]);
+            uint32_t task_flags = be32(&s_cpu.sp_mem[0x0FC4u]);
+            uint32_t ucode_addr = be32(&s_cpu.sp_mem[0x0FD8u]);
+            uint32_t udata_addr = be32(&s_cpu.sp_mem[0x0FE0u]);
+            uint32_t dl_addr    = be32(&s_cpu.sp_mem[0x0FF0u]);
+            uint32_t dl_size    = be32(&s_cpu.sp_mem[0x0FF4u]);
+            s_cpu.sp_task_type = task_type;
+
+            static uint32_t s_rsp_logs = 0;
+            if (s_rsp_logs++ < 30) {
+                LOGI("RSP TASK START type=%u dl=0x%08X size=0x%X pc=0x%08X",
+                     task_type, dl_addr, dl_size, s_cpu.pc);
+            }
+
+            if (task_type == 1u && gN64_RDRAM && dl_addr != 0u && dl_size > 0u) {
+                uint32_t dl_off = dl_addr & RDRAM_MASK;
+                if ((uint64_t)dl_off + dl_size <= 0x00800000u) {
+                    OSTask host_task{};
+                    host_task.t.type       = task_type;
+                    host_task.t.flags      = task_flags;
+                    host_task.t.ucode      = gN64_RDRAM + (ucode_addr & RDRAM_MASK);
+                    host_task.t.ucode_data = gN64_RDRAM + (udata_addr & RDRAM_MASK);
+                    host_task.t.data_ptr   = gN64_RDRAM + dl_off;
+                    host_task.t.data_size  = dl_size;
+                    RSP_ProcessGfxTask(&host_task);
+                }
+            }
+            s_cpu.sp_done_cyc = s_cpu.master_cycles + (task_type == 1u ? 18000ULL : 4500ULL);
         }
         return;
     }
@@ -1111,8 +1138,10 @@ extern "C" void N64Core_BootAndRun(void) {
                 s_cpu.mi_intr |= 0x01u; // MI_INTR_SP
                 if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x01u;
             }
-            s_cpu.mi_intr |= 0x20u; // MI_INTR_DP
-            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x20u;
+            if (s_cpu.sp_task_type == 1u) {
+                s_cpu.mi_intr |= 0x20u; // MI_INTR_DP (graphics task only)
+                if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x20u;
+            }
         }
 
         // 4. AI Audio FIFO drain
