@@ -524,6 +524,31 @@ static inline void fpr_set_f64(uint32_t reg, double d) {
     s_cpu.fpr[reg] = bits;
 }
 
+static bool s_exc_taken = false;
+
+static void trigger_vr4300_exception(uint32_t exc_code, uint32_t bad_vaddr, bool has_bad_vaddr) {
+    uint32_t exc_pc = s_cpu.in_delay_slot ? (s_cpu.pc - 4u) : s_cpu.pc;
+    if (has_bad_vaddr) {
+        s_cpu.cp0[8] = bad_vaddr; // BadVAddr
+        s_cpu.cp0[4] = (s_cpu.cp0[4] & 0xFF80000Fu) | ((bad_vaddr >> 9) & 0x007FFFF0u); // Context
+        s_cpu.cp0[10] = (s_cpu.cp0[10] & 0x000000FFu) | (bad_vaddr & 0xFFFFE000u); // EntryHi
+    }
+    if ((s_cpu.cp0[12] & 0x00000002u) == 0u) { // Only update EPC & BD when EXL == 0
+        s_cpu.cp0[14] = exc_pc;
+        if (s_cpu.in_delay_slot) s_cpu.cp0[13] |= 0x80000000u;
+        else s_cpu.cp0[13] &= ~0x80000000u;
+    }
+    s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x0000007Cu) | ((exc_code & 0x1Fu) << 2);
+    s_cpu.cp0[12] |= 0x00000002u; // Set EXL
+    s_cpu.pc = 0x80000180u;
+    s_exc_taken = true;
+    static uint32_t s_sync_exc_logs = 0;
+    if (s_sync_exc_logs++ < 25) {
+        LOGI("VR4300 SYNC EXC code=%u epc=0x%08X badvaddr=0x%08X ctx=0x%08X ra=0x%08X",
+             exc_code, exc_pc, bad_vaddr, s_cpu.cp0[4], (uint32_t)s_cpu.gpr[31]);
+    }
+}
+
 static void step_vr4300() {
     uint32_t pc = s_cpu.pc;
     uint32_t instr = mem_read32(pc);
@@ -543,11 +568,14 @@ static void step_vr4300() {
     uint32_t j_target = (pc & 0xF0000000u) | ((instr & 0x03FFFFFFu) << 2);
     uint32_t br_target = (uint32_t)((int32_t)(pc + 4u) + ((int32_t)imm << 2));
 
+    s_exc_taken = false;
     s_cpu.gpr[0] = 0;
     s_cpu.master_cycles++;
     if ((s_cpu.master_cycles & 1ULL) == 0ULL) {
         s_cpu.cp0[9]++; // CP0 Count = 46.875 MHz (half of 93.75 MHz CPU clock)
     }
+    uint32_t wired = s_cpu.cp0[6] & 0x1Fu;
+    s_cpu.cp0[1] = (s_cpu.cp0[1] <= wired || s_cpu.cp0[1] > 31u) ? 31u : (s_cpu.cp0[1] - 1u);
 
     switch (op) {
         case 0x00: // SPECIAL
@@ -564,6 +592,8 @@ static void step_vr4300() {
                     take_branch = true;
                     branch_target = (uint32_t)s_cpu.gpr[rs];
                     break; // JALR
+                case 0x0C: trigger_vr4300_exception(8u, 0u, false); break; // SYSCALL
+                case 0x0D: trigger_vr4300_exception(9u, 0u, false); break; // BREAK
                 case 0x0F: break; // SYNC
                 case 0x10: s_cpu.gpr[rd] = (int64_t)s_cpu.hi; break; // MFHI
                 case 0x11: s_cpu.hi = s_cpu.gpr[rs]; break;          // MTHI
@@ -814,7 +844,9 @@ static void step_vr4300() {
             break;
         }
         case 0x21: { // LH
-            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 1u) { trigger_vr4300_exception(4u, va, true); break; }
+            uint32_t pa = va & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int16_t)be16(gN64_RDRAM + pa);
             break;
         }
@@ -827,14 +859,21 @@ static void step_vr4300() {
             s_cpu.gpr[rt] = (int64_t)(int32_t)res;
             break;
         }
-        case 0x23: s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LW
+        case 0x23: { // LW
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 3u) { trigger_vr4300_exception(4u, va, true); break; }
+            s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32(va);
+            break;
+        }
         case 0x24: { // LBU
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)gN64_RDRAM[pa];
             break;
         }
         case 0x25: { // LHU
-            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 1u) { trigger_vr4300_exception(4u, va, true); break; }
+            uint32_t pa = va & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)be16(gN64_RDRAM + pa);
             break;
         }
@@ -847,14 +886,21 @@ static void step_vr4300() {
             s_cpu.gpr[rt] = (int64_t)(int32_t)res;
             break;
         }
-        case 0x27: s_cpu.gpr[rt] = (uint64_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LWU
+        case 0x27: { // LWU
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 3u) { trigger_vr4300_exception(4u, va, true); break; }
+            s_cpu.gpr[rt] = (uint64_t)mem_read32(va);
+            break;
+        }
         case 0x28: { // SB
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) gN64_RDRAM[pa] = (uint8_t)s_cpu.gpr[rt];
             break;
         }
         case 0x29: { // SH
-            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 1u) { trigger_vr4300_exception(5u, va, true); break; }
+            uint32_t pa = va & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) wr_be16(gN64_RDRAM + pa, (uint16_t)s_cpu.gpr[rt]);
             break;
         }
@@ -866,7 +912,12 @@ static void step_vr4300() {
             mem_write32(addr & ~3u, (word & ~mask) | ((uint32_t)s_cpu.gpr[rt] >> shift));
             break;
         }
-        case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
+        case 0x2B: { // SW
+            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            if (va & 3u) { trigger_vr4300_exception(5u, va, true); break; }
+            mem_write32(va, (uint32_t)s_cpu.gpr[rt]);
+            break;
+        }
         case 0x2E: { // SWR
             uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
             uint32_t word = mem_read32(addr & ~3u);
@@ -1013,6 +1064,9 @@ static void step_vr4300() {
                      mem_read32(s2+0x20), mem_read32(s2+0x38), mem_read32(s2+0x48));
             }
         }
+    }
+    if (s_exc_taken) {
+        return;
     }
     s_cpu.pc = next_pc;
 
