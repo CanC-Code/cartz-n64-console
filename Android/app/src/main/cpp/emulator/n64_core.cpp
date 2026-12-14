@@ -205,6 +205,20 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         wr_be32(gN64_RDRAM + paddr, val);
         return;
     }
+    if (paddr == 0x0410000Cu) { // DPC_STATUS_REG (bit 1 clears DP interrupt in N64 hardware)
+        if (val & 0x0002u) {
+            s_cpu.mi_intr &= ~0x20u;
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x20u;
+        }
+        return;
+    }
+    if (paddr == 0x04300000u) { // MI_INIT_MODE_REG (bit 0x0800 clears DP interrupt)
+        if (val & 0x0800u) {
+            s_cpu.mi_intr &= ~0x20u;
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x20u;
+        }
+        return;
+    }
     if (paddr == 0x0430000Cu) { // MI_INTR_MASK_REG (clear/set bit pairs)
         if (val & 0x0001u) s_cpu.mi_intr_mask &= ~0x01u;
         if (val & 0x0002u) s_cpu.mi_intr_mask |=  0x01u;
