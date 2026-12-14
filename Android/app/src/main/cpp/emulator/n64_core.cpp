@@ -457,35 +457,12 @@ static void step_vr4300() {
     s_cpu.gpr[0] = 0;
 
     if (take_branch) {
-        // Execute delay slot instruction at pc + 4 before jumping
-        uint32_t slot_pc = pc + 4u;
-        uint32_t slot_instr = mem_read32(slot_pc);
-        if (slot_instr != 0) {
-            uint32_t sop = (slot_instr >> 26) & 0x3Fu;
-            uint32_t srs = (slot_instr >> 21) & 0x1Fu;
-            uint32_t srt = (slot_instr >> 16) & 0x1Fu;
-            uint32_t srd = (slot_instr >> 11) & 0x1Fu;
-            uint32_t ssa = (slot_instr >> 6)  & 0x1Fu;
-            uint32_t sfn = slot_instr & 0x3Fu;
-            int16_t  simm = (int16_t)(slot_instr & 0xFFFFu);
-            uint32_t suimm = slot_instr & 0xFFFFu;
-            if (sop == 0x00) {
-                if (sfn == 0x00) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srt] << ssa);
-                else if (sfn == 0x21 || sfn == 0x20) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] + (uint32_t)s_cpu.gpr[srt]);
-                else if (sfn == 0x23 || sfn == 0x22) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] - (uint32_t)s_cpu.gpr[srt]);
-                else if (sfn == 0x25) s_cpu.gpr[srd] = s_cpu.gpr[srs] | s_cpu.gpr[srt];
-            } else if (sop == 0x09 || sop == 0x08) {
-                s_cpu.gpr[srt] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] + (int32_t)simm);
-            } else if (sop == 0x0D) {
-                s_cpu.gpr[srt] = (uint64_t)s_cpu.gpr[srs] | suimm;
-            } else if (sop == 0x0F) {
-                s_cpu.gpr[srt] = (int64_t)(int32_t)(suimm << 16);
-            } else if (sop == 0x23) {
-                s_cpu.gpr[srt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[srs] + (int32_t)simm);
-            } else if (sop == 0x2B) {
-                mem_write32((uint32_t)s_cpu.gpr[srs] + (int32_t)simm, (uint32_t)s_cpu.gpr[srt]);
-            }
-            s_cpu.gpr[0] = 0;
+        // Execute delay slot instruction at pc + 4 before jumping (guard against recursive delay slots)
+        if (!s_cpu.in_delay_slot) {
+            s_cpu.in_delay_slot = true;
+            s_cpu.pc = pc + 4u;
+            step_vr4300();
+            s_cpu.in_delay_slot = false;
         }
         next_pc = branch_target;
     }
@@ -507,7 +484,7 @@ static void step_vr4300() {
     uint32_t sr = s_cpu.cp0[12];
     uint32_t cause = s_cpu.cp0[13];
     // IE (bit 0) == 1, EXL (bit 1) == 0, ERL (bit 2) == 0, and (Cause.IP & SR.IM) != 0
-    if ((sr & 0x00000007u) == 0x00000001u && ((cause & sr & 0x0000FF00u) != 0u)) {
+    if (!s_cpu.in_delay_slot && (sr & 0x00000007u) == 0x00000001u && ((cause & sr & 0x0000FF00u) != 0u)) {
         static uint32_t s_irq_logs = 0;
         if (s_irq_logs++ < 15) {
             LOGI("VR4300 IRQ -> 0x80000180 epc=0x%08X cause=0x%08X sr=0x%08X mi_intr=0x%02X mask=0x%02X",
