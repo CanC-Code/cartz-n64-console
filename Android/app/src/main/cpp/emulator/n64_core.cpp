@@ -122,6 +122,10 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         }
         return;
     }
+    static uint32_t s_mmio_wr_logs = 0;
+    if (s_mmio_wr_logs++ < 40) {
+        LOGI("MMIO write paddr=0x%08X val=0x%08X pc=0x%08X", paddr, val, s_cpu.pc);
+    }
 }
 
 static inline uint16_t be16(const uint8_t* p) {
@@ -246,10 +250,15 @@ static void step_vr4300() {
         case 0x0D: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] | uimm; break; // ORI
         case 0x0E: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] ^ uimm; break; // XORI
         case 0x0F: s_cpu.gpr[rt] = (int64_t)(int32_t)(uimm << 16); break; // LUI
-        case 0x10: // COP0
+        case 0x10: { // COP0
+            static uint32_t s_cp0_logs = 0;
+            if (s_cp0_logs++ < 30) {
+                LOGI("COP0 op rs=0x%02X rd=%u val=0x%08X pc=0x%08X", rs, rd, (uint32_t)s_cpu.gpr[rt], pc);
+            }
             if (rs == 0x00) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd]; // MFC0
             else if (rs == 0x04) s_cpu.cp0[rd] = (uint32_t)s_cpu.gpr[rt];    // MTC0
             break;
+        }
         case 0x18:
         case 0x19: s_cpu.gpr[rt] = s_cpu.gpr[rs] + (int64_t)imm; break; // DADDI/DADDIU
         case 0x20: { // LB
