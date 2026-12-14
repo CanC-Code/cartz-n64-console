@@ -123,10 +123,22 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
     }
 }
 
+static inline uint16_t be16(const uint8_t* p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static inline void wr_be16(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)(v);
+}
+
 static void step_vr4300() {
     uint32_t pc = s_cpu.pc;
     uint32_t instr = mem_read32(pc);
-    uint32_t next = pc + 4u;
+    uint32_t after_slot = pc + 8u;
+    uint32_t next_pc = pc + 4u;
+    bool take_branch = false;
+    uint32_t branch_target = 0;
 
     uint32_t op = (instr >> 26) & 0x3Fu;
     uint32_t rs = (instr >> 21) & 0x1Fu;
@@ -136,7 +148,8 @@ static void step_vr4300() {
     uint32_t fn = instr & 0x3Fu;
     int16_t  imm = (int16_t)(instr & 0xFFFFu);
     uint32_t uimm = instr & 0xFFFFu;
-    uint32_t target = (pc & 0xF0000000u) | ((instr & 0x03FFFFFFu) << 2);
+    uint32_t j_target = (pc & 0xF0000000u) | ((instr & 0x03FFFFFFu) << 2);
+    uint32_t br_target = (uint32_t)((int32_t)(pc + 4u) + ((int32_t)imm << 2));
 
     s_cpu.gpr[0] = 0;
     s_cpu.cp0[9]++; // CP0 Count
@@ -147,50 +160,126 @@ static void step_vr4300() {
                 case 0x00: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] << sa); break; // SLL
                 case 0x02: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] >> sa); break; // SRL
                 case 0x03: s_cpu.gpr[rd] = (int64_t)((int32_t)s_cpu.gpr[rt] >> sa); break;           // SRA
-                case 0x08: next = (uint32_t)s_cpu.gpr[rs]; break;                                    // JR
-                case 0x09: s_cpu.gpr[rd] = (int64_t)(int32_t)(pc + 8u); next = (uint32_t)s_cpu.gpr[rs]; break; // JALR
+                case 0x04: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] << (s_cpu.gpr[rs] & 0x1Fu)); break; // SLLV
+                case 0x06: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rt] >> (s_cpu.gpr[rs] & 0x1Fu)); break; // SRLV
+                case 0x07: s_cpu.gpr[rd] = (int64_t)((int32_t)s_cpu.gpr[rt] >> (s_cpu.gpr[rs] & 0x1Fu)); break;           // SRAV
+                case 0x08: take_branch = true; branch_target = (uint32_t)s_cpu.gpr[rs]; break; // JR
+                case 0x09:
+                    s_cpu.gpr[rd] = (int64_t)(int32_t)after_slot;
+                    take_branch = true;
+                    branch_target = (uint32_t)s_cpu.gpr[rs];
+                    break; // JALR
+                case 0x10: s_cpu.gpr[rd] = (int64_t)s_cpu.hi; break; // MFHI
+                case 0x12: s_cpu.gpr[rd] = (int64_t)s_cpu.lo; break; // MFLO
+                case 0x18: { // MULT
+                    int64_t prod = (int64_t)(int32_t)s_cpu.gpr[rs] * (int64_t)(int32_t)s_cpu.gpr[rt];
+                    s_cpu.lo = (uint64_t)(int64_t)(int32_t)(prod & 0xFFFFFFFFLL);
+                    s_cpu.hi = (uint64_t)(int64_t)(int32_t)(prod >> 32);
+                    break;
+                }
+                case 0x19: { // MULTU
+                    uint64_t prod = (uint64_t)(uint32_t)s_cpu.gpr[rs] * (uint64_t)(uint32_t)s_cpu.gpr[rt];
+                    s_cpu.lo = (uint64_t)(int64_t)(int32_t)(prod & 0xFFFFFFFFULL);
+                    s_cpu.hi = (uint64_t)(int64_t)(int32_t)(prod >> 32);
+                    break;
+                }
+                case 0x1A: { // DIV
+                    int32_t a = (int32_t)s_cpu.gpr[rs], b = (int32_t)s_cpu.gpr[rt];
+                    if (b != 0) {
+                        s_cpu.lo = (uint64_t)(int64_t)(a / b);
+                        s_cpu.hi = (uint64_t)(int64_t)(a % b);
+                    }
+                    break;
+                }
+                case 0x1B: { // DIVU
+                    uint32_t a = (uint32_t)s_cpu.gpr[rs], b = (uint32_t)s_cpu.gpr[rt];
+                    if (b != 0) {
+                        s_cpu.lo = (uint64_t)(int64_t)(int32_t)(a / b);
+                        s_cpu.hi = (uint64_t)(int64_t)(int32_t)(a % b);
+                    }
+                    break;
+                }
                 case 0x20:
                 case 0x21: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] + (uint32_t)s_cpu.gpr[rt]); break; // ADD/ADDU
                 case 0x22:
                 case 0x23: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] - (uint32_t)s_cpu.gpr[rt]); break; // SUB/SUBU
-                case 0x24: s_cpu.gpr[rd] = s_cpu.gpr[rs] & s_cpu.gpr[rt]; break;                     // AND
-                case 0x25: s_cpu.gpr[rd] = s_cpu.gpr[rs] | s_cpu.gpr[rt]; break;                     // OR
-                case 0x26: s_cpu.gpr[rd] = s_cpu.gpr[rs] ^ s_cpu.gpr[rt]; break;                     // XOR
+                case 0x24: s_cpu.gpr[rd] = s_cpu.gpr[rs] & s_cpu.gpr[rt]; break; // AND
+                case 0x25: s_cpu.gpr[rd] = s_cpu.gpr[rs] | s_cpu.gpr[rt]; break; // OR
+                case 0x26: s_cpu.gpr[rd] = s_cpu.gpr[rs] ^ s_cpu.gpr[rt]; break; // XOR
                 case 0x2A: s_cpu.gpr[rd] = ((int64_t)s_cpu.gpr[rs] < (int64_t)s_cpu.gpr[rt]) ? 1 : 0; break; // SLT
-                case 0x2B: s_cpu.gpr[rd] = (s_cpu.gpr[rs] < s_cpu.gpr[rt]) ? 1 : 0; break;           // SLTU
+                case 0x2B: s_cpu.gpr[rd] = ((uint64_t)s_cpu.gpr[rs] < (uint64_t)s_cpu.gpr[rt]) ? 1 : 0; break; // SLTU
+                case 0x2C:
+                case 0x2D: s_cpu.gpr[rd] = s_cpu.gpr[rs] + s_cpu.gpr[rt]; break; // DADD/DADDU
+                case 0x2E:
+                case 0x2F: s_cpu.gpr[rd] = s_cpu.gpr[rs] - s_cpu.gpr[rt]; break; // DSUB/DSUBU
                 default: break;
             }
             break;
-        case 0x02: next = target; break;                                                             // J
-        case 0x03: s_cpu.gpr[31] = (int64_t)(int32_t)(pc + 8u); next = target; break;                // JAL
-        case 0x04: if (s_cpu.gpr[rs] == s_cpu.gpr[rt]) next = pc + 4u + ((int32_t)imm << 2); break;  // BEQ
-        case 0x05: if (s_cpu.gpr[rs] != s_cpu.gpr[rt]) next = pc + 4u + ((int32_t)imm << 2); break;  // BNE
+        case 0x01: { // REGIMM
+            int64_t sv = (int64_t)s_cpu.gpr[rs];
+            bool cond = false;
+            bool link = false;
+            if (rt == 0x00) { cond = (sv < 0); }                  // BLTZ
+            else if (rt == 0x01) { cond = (sv >= 0); }           // BGEZ
+            else if (rt == 0x10) { cond = (sv < 0); link = true; } // BLTZAL
+            else if (rt == 0x11) { cond = (sv >= 0); link = true; } // BGEZAL
+            if (link) s_cpu.gpr[31] = (int64_t)(int32_t)after_slot;
+            if (cond) { take_branch = true; branch_target = br_target; }
+            break;
+        }
+        case 0x02: take_branch = true; branch_target = j_target; break; // J
+        case 0x03:
+            s_cpu.gpr[31] = (int64_t)(int32_t)after_slot;
+            take_branch = true;
+            branch_target = j_target;
+            break; // JAL
+        case 0x04: if ((int64_t)s_cpu.gpr[rs] == (int64_t)s_cpu.gpr[rt]) { take_branch = true; branch_target = br_target; } break; // BEQ
+        case 0x05: if ((int64_t)s_cpu.gpr[rs] != (int64_t)s_cpu.gpr[rt]) { take_branch = true; branch_target = br_target; } break; // BNE
+        case 0x06: if ((int64_t)s_cpu.gpr[rs] <= 0) { take_branch = true; branch_target = br_target; } break; // BLEZ
+        case 0x07: if ((int64_t)s_cpu.gpr[rs] >  0) { take_branch = true; branch_target = br_target; } break; // BGTZ
         case 0x08:
         case 0x09: s_cpu.gpr[rt] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // ADDI/ADDIU
-        case 0x0A: s_cpu.gpr[rt] = ((int64_t)s_cpu.gpr[rs] < (int32_t)imm) ? 1 : 0; break;           // SLTI
-        case 0x0B: s_cpu.gpr[rt] = (s_cpu.gpr[rs] < (uint64_t)(int64_t)imm) ? 1 : 0; break;          // SLTIU
-        case 0x0C: s_cpu.gpr[rt] = s_cpu.gpr[rs] & uimm; break;                                      // ANDI
-        case 0x0D: s_cpu.gpr[rt] = s_cpu.gpr[rs] | uimm; break;                                      // ORI
-        case 0x0E: s_cpu.gpr[rt] = s_cpu.gpr[rs] ^ uimm; break;                                      // XORI
-        case 0x0F: s_cpu.gpr[rt] = (int64_t)(int32_t)(uimm << 16); break;                            // LUI
+        case 0x0A: s_cpu.gpr[rt] = ((int64_t)s_cpu.gpr[rs] < (int32_t)imm) ? 1 : 0; break; // SLTI
+        case 0x0B: s_cpu.gpr[rt] = ((uint64_t)s_cpu.gpr[rs] < (uint64_t)(int64_t)imm) ? 1 : 0; break; // SLTIU
+        case 0x0C: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] & uimm; break; // ANDI
+        case 0x0D: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] | uimm; break; // ORI
+        case 0x0E: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] ^ uimm; break; // XORI
+        case 0x0F: s_cpu.gpr[rt] = (int64_t)(int32_t)(uimm << 16); break; // LUI
         case 0x10: // COP0
-            if (rs == 0x00) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd];                         // MFC0
-            else if (rs == 0x04) s_cpu.cp0[rd] = (uint32_t)s_cpu.gpr[rt];                            // MTC0
+            if (rs == 0x00) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd]; // MFC0
+            else if (rs == 0x04) s_cpu.cp0[rd] = (uint32_t)s_cpu.gpr[rt];    // MTC0
             break;
+        case 0x18:
+        case 0x19: s_cpu.gpr[rt] = s_cpu.gpr[rs] + (int64_t)imm; break; // DADDI/DADDIU
         case 0x20: { // LB
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int8_t)gN64_RDRAM[pa];
             break;
         }
-        case 0x24: { // LBU
+        case 0x21: { // LH
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
-            if (pa < 0x00800000u) s_cpu.gpr[rt] = gN64_RDRAM[pa];
+            if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int16_t)be16(gN64_RDRAM + pa);
             break;
         }
         case 0x23: s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LW
+        case 0x24: { // LBU
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)gN64_RDRAM[pa];
+            break;
+        }
+        case 0x25: { // LHU
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)be16(gN64_RDRAM + pa);
+            break;
+        }
         case 0x28: { // SB
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) gN64_RDRAM[pa] = (uint8_t)s_cpu.gpr[rt];
+            break;
+        }
+        case 0x29: { // SH
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 1u < 0x00800000u) wr_be16(gN64_RDRAM + pa, (uint16_t)s_cpu.gpr[rt]);
             break;
         }
         case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
@@ -198,7 +287,42 @@ static void step_vr4300() {
     }
 
     s_cpu.gpr[0] = 0;
-    s_cpu.pc = next;
+
+    if (take_branch) {
+        // Execute delay slot instruction at pc + 4 before jumping
+        uint32_t slot_pc = pc + 4u;
+        uint32_t slot_instr = mem_read32(slot_pc);
+        if (slot_instr != 0) {
+            uint32_t sop = (slot_instr >> 26) & 0x3Fu;
+            uint32_t srs = (slot_instr >> 21) & 0x1Fu;
+            uint32_t srt = (slot_instr >> 16) & 0x1Fu;
+            uint32_t srd = (slot_instr >> 11) & 0x1Fu;
+            uint32_t ssa = (slot_instr >> 6)  & 0x1Fu;
+            uint32_t sfn = slot_instr & 0x3Fu;
+            int16_t  simm = (int16_t)(slot_instr & 0xFFFFu);
+            uint32_t suimm = slot_instr & 0xFFFFu;
+            if (sop == 0x00) {
+                if (sfn == 0x00) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srt] << ssa);
+                else if (sfn == 0x21 || sfn == 0x20) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] + (uint32_t)s_cpu.gpr[srt]);
+                else if (sfn == 0x23 || sfn == 0x22) s_cpu.gpr[srd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] - (uint32_t)s_cpu.gpr[srt]);
+                else if (sfn == 0x25) s_cpu.gpr[srd] = s_cpu.gpr[srs] | s_cpu.gpr[srt];
+            } else if (sop == 0x09 || sop == 0x08) {
+                s_cpu.gpr[srt] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[srs] + (int32_t)simm);
+            } else if (sop == 0x0D) {
+                s_cpu.gpr[srt] = (uint64_t)s_cpu.gpr[srs] | suimm;
+            } else if (sop == 0x0F) {
+                s_cpu.gpr[srt] = (int64_t)(int32_t)(suimm << 16);
+            } else if (sop == 0x23) {
+                s_cpu.gpr[srt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[srs] + (int32_t)simm);
+            } else if (sop == 0x2B) {
+                mem_write32((uint32_t)s_cpu.gpr[srs] + (int32_t)simm, (uint32_t)s_cpu.gpr[srt]);
+            }
+            s_cpu.gpr[0] = 0;
+        }
+        next_pc = branch_target;
+    }
+
+    s_cpu.pc = next_pc;
 }
 
 extern "C" void N64Core_BootAndRun(void) {
