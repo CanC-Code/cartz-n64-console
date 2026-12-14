@@ -51,9 +51,12 @@ struct VR4300State {
     uint32_t pi_dram_addr = 0;
     uint32_t pi_cart_addr = 0;
 
-    // VI registers
-    uint32_t vi_origin = 0x00100000u;
-    uint32_t vi_width  = 320u;
+    // VI & MI registers
+    uint32_t vi_origin    = 0x00100000u;
+    uint32_t vi_width     = 320u;
+    uint32_t mi_intr      = 0;
+    uint32_t mi_intr_mask = 0;
+    uint32_t fcr31        = 0;
 };
 
 static VR4300State s_cpu;
@@ -70,11 +73,15 @@ static uint32_t mem_read32(uint32_t vaddr) {
         return be32(buf);
     }
     if (paddr >= 0x04000000u && paddr < 0x05000000u) {
+        if (paddr == 0x04300008u) { // MI_INTR_REG
+            uint32_t reg_intr = gN64_Reg_Base ? gN64_Reg_Base[0x00300008 / 4] : 0u;
+            return s_cpu.mi_intr | reg_intr;
+        }
+        if (paddr == 0x0430000Cu) return s_cpu.mi_intr_mask; // MI_INTR_MASK_REG
         if (paddr == 0x04400004u) return s_cpu.vi_origin;
         if (paddr == 0x04400008u) return s_cpu.vi_width;
-        if (paddr == 0x04400010u) return (s_cpu.cp0[9] >> 10) % 262u; // VI_CURRENT scanline
+        if (paddr == 0x04400010u) return ((s_cpu.cp0[9] >> 10) % 262u) & ~1u; // VI_CURRENT scanline
         if (paddr == 0x04600010u) return 0; // PI_STATUS idle
-        if (paddr == 0x04300008u && gN64_Reg_Base) return gN64_Reg_Base[0x00300008 / 4];
         return 0;
     }
     if (paddr >= 0x1FC00000u && paddr < 0x1FC00800u && gN64_PIF_Base) {
@@ -87,6 +94,21 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
     uint32_t paddr = vaddr & 0x1FFFFFFFu;
     if (paddr < 0x00800000u) {
         wr_be32(gN64_RDRAM + paddr, val);
+        return;
+    }
+    if (paddr == 0x0430000Cu) { // MI_INTR_MASK_REG (clear/set bit pairs)
+        if (val & 0x0001u) s_cpu.mi_intr_mask &= ~0x01u;
+        if (val & 0x0002u) s_cpu.mi_intr_mask |=  0x01u;
+        if (val & 0x0004u) s_cpu.mi_intr_mask &= ~0x02u;
+        if (val & 0x0008u) s_cpu.mi_intr_mask |=  0x02u;
+        if (val & 0x0010u) s_cpu.mi_intr_mask &= ~0x04u;
+        if (val & 0x0020u) s_cpu.mi_intr_mask |=  0x04u;
+        if (val & 0x0040u) s_cpu.mi_intr_mask &= ~0x08u;
+        if (val & 0x0080u) s_cpu.mi_intr_mask |=  0x08u;
+        if (val & 0x0100u) s_cpu.mi_intr_mask &= ~0x10u;
+        if (val & 0x0200u) s_cpu.mi_intr_mask |=  0x10u;
+        if (val & 0x0400u) s_cpu.mi_intr_mask &= ~0x20u;
+        if (val & 0x0800u) s_cpu.mi_intr_mask |=  0x20u;
         return;
     }
     if (paddr == 0x04400004u) { // VI_ORIGIN
@@ -102,6 +124,11 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
             gFramebufferWidth = (int32_t)val;
             gFramebufferHeight = (int32_t)((val * 3) / 4);
         }
+        return;
+    }
+    if (paddr == 0x04400010u) { // VI_CURRENT write clears VI interrupt
+        s_cpu.mi_intr &= ~0x08u;
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x08u;
         return;
     }
     if (paddr == 0x04600000u) { // PI_DRAM_ADDR
@@ -120,6 +147,41 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if ((uint64_t)s_cpu.pi_dram_addr + len <= 0x00800000u) {
             ResourceMgr_HandleDma(gN64_RDRAM + s_cpu.pi_dram_addr, cart_off, len);
         }
+        s_cpu.mi_intr |= 0x10u; // MI_INTR_PI
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x10u;
+        return;
+    }
+    if (paddr == 0x04600010u) { // PI_STATUS_REG (bit 1 clears PI interrupt)
+        if (val & 0x02u) {
+            s_cpu.mi_intr &= ~0x10u;
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x10u;
+        }
+        return;
+    }
+    if (paddr == 0x04040010u) { // SP_STATUS_REG (bit 3 clears SP interrupt, bit 4 sets it)
+        if (val & 0x08u) {
+            s_cpu.mi_intr &= ~0x01u;
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x01u;
+        }
+        if (val & 0x10u) {
+            s_cpu.mi_intr |= 0x01u;
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x01u;
+        }
+        return;
+    }
+    if (paddr == 0x0410000Cu) { // DPC_STATUS_REG
+        s_cpu.mi_intr &= ~0x20u;
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x20u;
+        return;
+    }
+    if (paddr == 0x0450000Cu) { // AI_STATUS_REG clears AI interrupt
+        s_cpu.mi_intr &= ~0x04u;
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x04u;
+        return;
+    }
+    if (paddr == 0x04800018u) { // SI_STATUS_REG clears SI interrupt
+        s_cpu.mi_intr &= ~0x02u;
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x02u;
         return;
     }
     static uint32_t s_mmio_wr_logs = 0;
@@ -251,12 +313,32 @@ static void step_vr4300() {
         case 0x0E: s_cpu.gpr[rt] = (uint64_t)s_cpu.gpr[rs] ^ uimm; break; // XORI
         case 0x0F: s_cpu.gpr[rt] = (int64_t)(int32_t)(uimm << 16); break; // LUI
         case 0x10: { // COP0
-            static uint32_t s_cp0_logs = 0;
-            if (s_cp0_logs++ < 30) {
-                LOGI("COP0 op rs=0x%02X rd=%u val=0x%08X pc=0x%08X", rs, rd, (uint32_t)s_cpu.gpr[rt], pc);
+            if (rs == 0x00) {
+                s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd]; // MFC0
+            } else if (rs == 0x04) {
+                uint32_t v = (uint32_t)s_cpu.gpr[rt];
+                if (rd == 13) {
+                    // Only IP0/IP1 (bits 8..9) are software-writable in Cause
+                    s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x0300u) | (v & 0x0300u);
+                } else {
+                    s_cpu.cp0[rd] = v;
+                    if (rd == 11) {
+                        // Writing Compare clears timer interrupt IP7 (bit 15)
+                        s_cpu.cp0[13] &= ~0x8000u;
+                    }
+                }
+            } else if (rs == 0x10 && fn == 0x18) { // ERET
+                s_cpu.cp0[12] &= ~0x00000002u; // Clear EXL
+                next_pc = s_cpu.cp0[14];       // Jump to EPC
             }
-            if (rs == 0x00) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.cp0[rd]; // MFC0
-            else if (rs == 0x04) s_cpu.cp0[rd] = (uint32_t)s_cpu.gpr[rt];    // MTC0
+            break;
+        }
+        case 0x11: { // COP1 (FPU control regs for osInitialize)
+            if (rs == 0x02 && rd == 31) {
+                s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.fcr31; // CFC1
+            } else if (rs == 0x06 && rd == 31) {
+                s_cpu.fcr31 = (uint32_t)s_cpu.gpr[rt];         // CTC1
+            }
             break;
         }
         case 0x18:
@@ -293,6 +375,7 @@ static void step_vr4300() {
             break;
         }
         case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
+        case 0x2F: break; // CACHE (no-op)
         default: {
             static uint32_t s_unimpl_logs = 0;
             if (s_unimpl_logs++ < 25) {
@@ -339,6 +422,28 @@ static void step_vr4300() {
     }
 
     s_cpu.pc = next_pc;
+
+    // Sync MI_INTR from shared register bank & evaluate VR4300 hardware interrupts
+    uint32_t reg_intr = gN64_Reg_Base ? gN64_Reg_Base[0x00300008 / 4] : 0u;
+    uint32_t active_mi = s_cpu.mi_intr | reg_intr;
+    if ((active_mi & s_cpu.mi_intr_mask) != 0u) {
+        s_cpu.cp0[13] |= 0x0400u; // IP2 (RCP / MI interrupt)
+    } else {
+        s_cpu.cp0[13] &= ~0x0400u;
+    }
+    if (s_cpu.cp0[11] != 0u && s_cpu.cp0[9] == s_cpu.cp0[11]) {
+        s_cpu.cp0[13] |= 0x8000u; // IP7 (CP0 Count == Compare timer)
+    }
+
+    uint32_t sr = s_cpu.cp0[12];
+    uint32_t cause = s_cpu.cp0[13];
+    // IE (bit 0) == 1, EXL (bit 1) == 0, ERL (bit 2) == 0, and (Cause.IP & SR.IM) != 0
+    if ((sr & 0x00000007u) == 0x00000001u && ((cause & sr & 0x0000FF00u) != 0u)) {
+        s_cpu.cp0[14] = s_cpu.pc;                      // EPC = next instruction to execute
+        s_cpu.cp0[12] |= 0x00000002u;                  // Set EXL
+        s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x7Cu);      // ExcCode = 0 (Interrupt)
+        s_cpu.pc = 0x80000180u;                        // General exception vector
+    }
 }
 
 extern "C" void N64Core_BootAndRun(void) {
