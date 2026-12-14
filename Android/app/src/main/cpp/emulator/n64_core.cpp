@@ -381,8 +381,15 @@ extern "C" void N64Core_BootAndRun(void) {
     wr_be32(gN64_RDRAM + 0x0318u, 0x00800000u); // osMemSize = 8 MB RDRAM
     wr_be32(gN64_RDRAM + 0x031Cu, 0u);          // osAppNMIBuffer
 
+    // CIC-6103 (0x80100400) and CIC-6106 (0x80200400) add 0x100000 / 0x200000 to header EntryPC;
+    // ROM 0x1000 loads at RDRAM 0x00000400, so execution begins at 0x80000400.
+    uint32_t boot_pc = entry_pc;
+    if (boot_pc == 0x80100400u || boot_pc == 0x80200400u) {
+        boot_pc = 0x80000400u;
+    }
+
     std::memset(&s_cpu, 0, sizeof(s_cpu));
-    s_cpu.pc = entry_pc;
+    s_cpu.pc = boot_pc;
     s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL; // $sp at top of 8 MB RDRAM
     s_cpu.cp0[12] = 0x34000000u;           // SR: FR + CU0 + CU1
 
