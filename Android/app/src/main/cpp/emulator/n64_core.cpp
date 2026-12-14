@@ -140,10 +140,11 @@ static inline void wr_be16(uint8_t* p, uint16_t v) {
 static void step_vr4300() {
     uint32_t pc = s_cpu.pc;
     uint32_t instr = mem_read32(pc);
-    static uint32_t s_boot_trace = 0;
-    if (s_boot_trace++ < 25) {
-        LOGI("BOOT_TRACE[%u] pc=0x%08X instr=0x%08X ra=0x%08X sp=0x%08X",
-             s_boot_trace, pc, instr, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29]);
+    static uint32_t s_post_bss_trace = 0;
+    if ((pc < 0x80100400u || pc > 0x80100424u) && s_post_bss_trace++ < 35) {
+        LOGI("POST_BSS[%u] pc=0x%08X instr=0x%08X t0=0x%08X ra=0x%08X sp=0x%08X",
+             s_post_bss_trace, pc, instr, (uint32_t)s_cpu.gpr[8],
+             (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29]);
     }
     uint32_t after_slot = pc + 8u;
     uint32_t next_pc = pc + 4u;
