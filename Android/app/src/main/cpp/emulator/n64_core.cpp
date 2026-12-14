@@ -780,6 +780,18 @@ static void step_vr4300() {
         next_pc = branch_target;
     }
 
+    if (pc == 0x80065A2C) {
+        static uint32_t s_a2c_logs = 0;
+        if (s_a2c_logs++ < 10) {
+            uint32_t a0 = (uint32_t)s_cpu.gpr[4];
+            uint32_t a1 = (uint32_t)s_cpu.gpr[5];
+            uint32_t head = (a0 >= 0x80000000u && a0 < 0x807FFFFCu) ? mem_read32(a0) : 0u;
+            uint32_t a0_20 = (a0 >= 0x80000000u && a0 < 0x807FFFDCu) ? mem_read32(a0 + 0x20u) : 0u;
+            uint32_t n_10 = (head >= 0x80000000u && head < 0x807FFFECu) ? mem_read32(head + 0x10u) : 0u;
+            LOGI("A2C a0=0x%08X a1=0x%08X head=0x%08X a0[+20]=0x%08X head[+10]=0x%08X cnt=0x%08X",
+                 a0, a1, head, a0_20, n_10, s_cpu.cp0[9]);
+        }
+    }
     if (next_pc < 0x80000000u) {
         static bool s_logged_bad_pc = false;
         if (!s_logged_bad_pc) {
