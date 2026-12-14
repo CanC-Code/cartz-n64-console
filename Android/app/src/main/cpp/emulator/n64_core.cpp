@@ -74,6 +74,10 @@ static uint32_t mem_read32(uint32_t vaddr) {
         return be32(buf);
     }
     if (paddr >= 0x04000000u && paddr < 0x05000000u) {
+        static uint32_t s_mmio_rd_logs = 0;
+        if (s_mmio_rd_logs++ < 30) {
+            LOGI("MMIO read paddr=0x%08X pc=0x%08X mi_intr=0x%02X mask=0x%02X", paddr, s_cpu.pc, s_cpu.mi_intr, s_cpu.mi_intr_mask);
+        }
         if (paddr == 0x04300008u) { // MI_INTR_REG
             uint32_t reg_intr = gN64_Reg_Base ? gN64_Reg_Base[0x00300008 / 4] : 0u;
             return s_cpu.mi_intr | reg_intr;
@@ -596,8 +600,9 @@ extern "C" void N64Core_BootAndRun(void) {
         }
         cycles += 50000;
         if ((log_tick++ % 120) == 0) {
-            LOGI("CPU tick cycles=%llu pc=0x%08X vi_orig=0x%06X fb_ofs=0x%06X",
-                 (unsigned long long)cycles, s_cpu.pc, s_cpu.vi_origin, g_active_fb_offset);
+            LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
+                 (unsigned long long)cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
+                 s_cpu.cp0[9], s_cpu.cp0[11], s_cpu.mi_intr, s_cpu.mi_intr_mask, g_active_fb_offset);
         }
         if ((cycles % 250000ULL) == 0) {
             s_cpu.mi_intr |= 0x08u; // MI_INTR_VI (VBlank)
