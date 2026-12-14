@@ -566,4 +566,36 @@ void BKA_StartEngine(void) {
 void BKA_DropEngineLock(void)  { s_n64_gil.unlock(); }
 void BKA_ClaimEngineLock(void) { s_n64_gil.lock(); }
 
+
+#ifndef CARTZ_MISSING_LINK_SYMBOLS
+#define CARTZ_MISSING_LINK_SYMBOLS
+extern "C" {
+    int32_t gFramebufferWidth = 320;
+    int32_t gFramebufferHeight = 240;
+    uint8_t* gVideoCurrFramebuffer = nullptr;
+    uint8_t* gVideoLastFramebuffer = nullptr;
+    unsigned short gVirtualButtons = 0;
+    signed char gVirtualStickX = 0;
+    signed char gVirtualStickY = 0;
+
+    size_t resource_rom_size(void) {
+        return 0;
+    }
+
+    uintptr_t bka_get_mapped_end(void* ptr) {
+        return reinterpret_cast<uintptr_t>(ptr);
+    }
+
+    uint32_t bka_tex_set_cmd_raw(void* ptr) {
+        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ptr) & 0x007FFFFFULL);
+    }
+
+    void bka_install_segv_handler(void) {
+    }
+
+    void ResourceMgr_Init(const char* /*assetDir*/) {
+    }
+}
+#endif
+
 } // end extern "C"
