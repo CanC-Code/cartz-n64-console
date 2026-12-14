@@ -140,12 +140,6 @@ static inline void wr_be16(uint8_t* p, uint16_t v) {
 static void step_vr4300() {
     uint32_t pc = s_cpu.pc;
     uint32_t instr = mem_read32(pc);
-    static uint32_t s_post_bss_trace = 0;
-    if ((pc < 0x80100400u || pc > 0x80100424u) && s_post_bss_trace++ < 35) {
-        LOGI("POST_BSS[%u] pc=0x%08X instr=0x%08X t0=0x%08X ra=0x%08X sp=0x%08X",
-             s_post_bss_trace, pc, instr, (uint32_t)s_cpu.gpr[8],
-             (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29]);
-    }
     uint32_t after_slot = pc + 8u;
     uint32_t next_pc = pc + 4u;
     bool take_branch = false;
@@ -366,9 +360,12 @@ extern "C" void N64Core_BootAndRun(void) {
     std::memcpy(title, hdr + 0x20, 20);
     LOGI("Booting N64 Title='%.20s' EntryPC=0x%08X", title, entry_pc);
 
-    // IPL3 standard load: copy 1 MB starting at ROM 0x1000 to RDRAM[entry_pc & 0x7FFFFF]
-    uint32_t load_off = entry_pc & RDRAM_MASK;
-    uint32_t copy_len = 0x00100000u;
+    // IPL3 load: CIC-6103 (0x80100400) and CIC-6106 (0x80200400) add an offset to EntryPC,
+    // while ROM 0x1000 always loads into RDRAM starting at 0x00000400.
+    uint32_t load_off = 0x00000400u;
+    uint32_t copy_len = ((entry_pc & RDRAM_MASK) > 0x00000400u)
+        ? (((entry_pc & RDRAM_MASK) - 0x00000400u) + 0x00100000u)
+        : 0x00100000u;
     if (load_off + copy_len > 0x00800000u) {
         copy_len = 0x00800000u - load_off;
     }
