@@ -140,6 +140,11 @@ static inline void wr_be16(uint8_t* p, uint16_t v) {
 static void step_vr4300() {
     uint32_t pc = s_cpu.pc;
     uint32_t instr = mem_read32(pc);
+    static uint32_t s_boot_trace = 0;
+    if (s_boot_trace++ < 25) {
+        LOGI("BOOT_TRACE[%u] pc=0x%08X instr=0x%08X ra=0x%08X sp=0x%08X",
+             s_boot_trace, pc, instr, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29]);
+    }
     uint32_t after_slot = pc + 8u;
     uint32_t next_pc = pc + 4u;
     bool take_branch = false;
@@ -367,6 +372,16 @@ extern "C" void N64Core_BootAndRun(void) {
         copy_len = 0x00800000u - load_off;
     }
     ResourceMgr_HandleDma(gN64_RDRAM + load_off, 0x1000u, copy_len);
+
+    // Standard IPL3 RDRAM boot parameters (0x80000300..0x8000031C)
+    wr_be32(gN64_RDRAM + 0x0300u, 1u);          // osTvType = NTSC (1)
+    wr_be32(gN64_RDRAM + 0x0304u, 0u);          // osRomType = Cartridge (0)
+    wr_be32(gN64_RDRAM + 0x0308u, 0xB0000000u); // osRomBase
+    wr_be32(gN64_RDRAM + 0x030Cu, 0u);          // osResetType = Cold reset (0)
+    wr_be32(gN64_RDRAM + 0x0310u, 0x3Fu);       // osCicId = CIC-6103 (0x3F)
+    wr_be32(gN64_RDRAM + 0x0314u, 1u);          // osVersion
+    wr_be32(gN64_RDRAM + 0x0318u, 0x00800000u); // osMemSize = 8 MB RDRAM
+    wr_be32(gN64_RDRAM + 0x031Cu, 0u);          // osAppNMIBuffer
 
     std::memset(&s_cpu, 0, sizeof(s_cpu));
     s_cpu.pc = entry_pc;
