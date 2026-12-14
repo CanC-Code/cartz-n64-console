@@ -149,6 +149,11 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         uint32_t cart_off = (s_cpu.pi_cart_addr >= 0x10000000u)
             ? (s_cpu.pi_cart_addr - 0x10000000u)
             : s_cpu.pi_cart_addr;
+        static uint32_t s_pi_logs = 0;
+        if (s_pi_logs++ < 25) {
+            LOGI("PI DMA cart=0x%08X -> dram=0x%06X len=0x%X pc=0x%08X",
+                 s_cpu.pi_cart_addr, s_cpu.pi_dram_addr, len, s_cpu.pc);
+        }
         if ((uint64_t)s_cpu.pi_dram_addr + len <= 0x00800000u) {
             ResourceMgr_HandleDma(gN64_RDRAM + s_cpu.pi_dram_addr, cart_off, len);
         }
@@ -467,6 +472,15 @@ static void step_vr4300() {
         next_pc = branch_target;
     }
 
+    if (next_pc < 0x80000000u) {
+        static bool s_logged_bad_pc = false;
+        if (!s_logged_bad_pc) {
+            s_logged_bad_pc = true;
+            LOGE("BAD_PC jump! prev_pc=0x%08X instr=0x%08X -> next_pc=0x%08X ra=0x%08X t9=0x%08X v0=0x%08X a0=0x%08X",
+                 pc, instr, next_pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[25],
+                 (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[4]);
+        }
+    }
     s_cpu.pc = next_pc;
 
     // Sync MI_INTR from shared register bank & evaluate VR4300 hardware interrupts
