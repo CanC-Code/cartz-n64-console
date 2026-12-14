@@ -118,7 +118,7 @@ static uint32_t decomp_rare_to_offset_safe(const uint8_t* /*src*/, size_t /*src_
 static void diag_log(const char* tag, const char* fmt, ...) {
 
 
-    FILE* f = fopen("/data/user/0/com.dkrwrapper/files/diag.log", "a");
+    FILE* f = fopen("/data/user/0/com.cartz.console/files/diag.log", "a");
     if (!f) return;
     fprintf(f, "%s: ", tag);
     va_list ap;
@@ -1830,7 +1830,7 @@ static void Cmd_LoadTile(GfxCommand cmd) {
                 break;
             }
         { static int s_tdmp = 0; if (s_tdmp++ < 3) {
-            FILE* f = fopen("/data/data/com.dkrwrapper/files/lt_dump.bin", "wb");
+            FILE* f = fopen("/data/data/com.cartz.console/files/lt_dump.bin", "wb");
             if (f) {
                 /* Header: tmemAddr, line, texW, texH, srcAddr, srcOff */
                 uint32_t hdr[6] = {t.tmemAddr, t.line, texWidth, texHeight,
@@ -5257,7 +5257,7 @@ if (!g_walker_recover_installed) {
     {
         static int s_dl_dump = 0;
         if (s_dl_dump++ < 20) {
-            FILE *fp = fopen("/data/data/com.dkrwrapper/files/dl_dump.bin", "wb");
+            FILE *fp = fopen("/data/data/com.cartz.console/files/dl_dump.bin", "wb");
             if (fp) {
                 size_t n = (size_t)(cur_end - cur);
                 if (n > 131072) n = 131072;
@@ -5957,7 +5957,7 @@ case 0xF5: { static int s_op=0; if (s_op++<4000) __android_log_print(ANDROID_LOG
                         static int _paldiag = 0;
                         if (_paldiag++ < 2) {
                             /* File dump for post-mortem */
-                            FILE* pf = fopen("/data/data/com.dkrwrapper/files/paldiag.txt", "a");
+                            FILE* pf = fopen("/data/data/com.cartz.console/files/paldiag.txt", "a");
                             if (pf) {
                                 fprintf(pf, "=== PALDIAG call %d ===\n", _paldiag);
                                 fprintf(pf, "TEXEL0: ");
@@ -6859,7 +6859,7 @@ default:
                Written to the app's own files dir so logcat rate-limiting
                can't drop it; pulled via `rish -c "cat ..."`. */
             { static int s_bd = 0; if (s_bd++ < 3) {
-                FILE* f = fopen("/data/data/com.dkrwrapper/files/bka_bail.bin", "ab");
+                FILE* f = fopen("/data/data/com.cartz.console/files/bka_bail.bin", "ab");
                 if (f) {
                     fprintf(f, "BAIL cur=%p depth=%d run=%d\n",
                         (void*)cur, depth, unknown_opcode_run);
@@ -6883,7 +6883,7 @@ default:
             {
                 static int s_drift_dump = 0;
                 if (s_drift_dump++ < 100) {   /* ARM64 port 2026-10-12: was 4 */
-                    { FILE* bf = fopen("/data/data/com.dkrwrapper/files/bka_next.bin", "ab");
+                    { FILE* bf = fopen("/data/data/com.cartz.console/files/bka_next.bin", "ab");
                       if (bf) {
                           const uint8_t* np = (const uint8_t*)(cur + current_stride);
                           fprintf(bf, "NEXT cur=%p stride=%zu\n", (void*)cur, current_stride);
@@ -6968,8 +6968,8 @@ default:
             extern uint8_t *gN64_RDRAM;
             if (gN64_RDRAM) {
                 char pA[256], pB[256];
-                snprintf(pA, sizeof(pA), "/data/data/com.dkrwrapper/files/screenA_%d.ppm", _dc);
-                snprintf(pB, sizeof(pB), "/data/data/com.dkrwrapper/files/screenB_%d.ppm", _dc);
+                snprintf(pA, sizeof(pA), "/data/data/com.cartz.console/files/screenA_%d.ppm", _dc);
+                snprintf(pB, sizeof(pB), "/data/data/com.cartz.console/files/screenB_%d.ppm", _dc);
                 bka_dump_fb_ptr(pA, gN64_RDRAM + 0x400000);
                 bka_dump_fb_ptr(pB, gN64_RDRAM + 0x440000);
             }

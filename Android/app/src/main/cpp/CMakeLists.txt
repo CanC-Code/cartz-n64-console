@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(dkrwrapper)
+project(cartzconsole)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,9 +52,9 @@ set(ZLIB_SOURCES
     ultra/zlib/zutil.c
 )
 
-add_library(dkrwrapper SHARED ${CARTZ_CONSOLE_SOURCES} ${ZLIB_SOURCES})
+add_library(cartzconsole SHARED ${CARTZ_CONSOLE_SOURCES} ${ZLIB_SOURCES})
 
-target_include_directories(dkrwrapper PRIVATE
+target_include_directories(cartzconsole PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/cartz
     ${CMAKE_CURRENT_SOURCE_DIR}/emulator
@@ -83,7 +83,7 @@ find_library(egl-lib EGL)
 find_library(gles3-lib GLESv3)
 find_library(gles2-lib GLESv2)
 
-target_link_libraries(dkrwrapper
+target_link_libraries(cartzconsole
     ${log-lib}
     ${android-lib}
     ${egl-lib}
@@ -95,7 +95,7 @@ target_link_libraries(dkrwrapper
     dl
 )
 
-target_link_options(dkrwrapper PRIVATE
+target_link_options(cartzconsole PRIVATE
     "-Wl,--export-dynamic"
     "-Wl,-u,ANativeActivity_onCreate"
 )

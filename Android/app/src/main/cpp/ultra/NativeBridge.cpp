@@ -150,7 +150,7 @@ extern "C" {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
 
     // --- PORT: INIT PNG LOADER ---
-    init_png_texture_loader("/data/data/com.dkrwrapper/files/extractor/assets/.vanilla/us.v80/");
+    init_png_texture_loader("/data/data/com.cartz.console/files/extractor/assets/.vanilla/us.v80/");
     // --- END PORT ---
     
     mallopt(M_MTE, 0);
@@ -225,7 +225,7 @@ void* game_thread_fn(void* arg) {
 extern "C" {
 
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_nativeInit(JNIEnv* env, jclass clazz, jobject context) {
+Java_com_cartz_console_NativeBridge_nativeInit(JNIEnv* env, jclass clazz, jobject context) {
     if (g_jvm == nullptr) {
         env->GetJavaVM(&g_jvm);
         LOGI("NativeBridge: nativeInit configured JavaVM context reference.");
@@ -233,7 +233,7 @@ Java_com_dkrwrapper_NativeBridge_nativeInit(JNIEnv* env, jclass clazz, jobject c
 }
 
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_nativeGameBoot(JNIEnv* env, jclass clazz,
+Java_com_cartz_console_NativeBridge_nativeGameBoot(JNIEnv* env, jclass clazz,
                                                  jstring otrPathStr,
                                                  jobject assetManagerObj) {
     __android_log_print(ANDROID_LOG_ERROR, "BKA-BOOT", "nativeGameBoot ENTER");
@@ -288,7 +288,7 @@ Java_com_dkrwrapper_NativeBridge_nativeGameBoot(JNIEnv* env, jclass clazz,
 }
 
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_setSurface(JNIEnv* env, jclass clazz, jobject surface) {
+Java_com_cartz_console_NativeBridge_setSurface(JNIEnv* env, jclass clazz, jobject surface) {
     pthread_mutex_lock(&g_windowMutex);
 
     if (surface == nullptr) {
@@ -325,7 +325,7 @@ Java_com_dkrwrapper_NativeBridge_setSurface(JNIEnv* env, jclass clazz, jobject s
 }
 
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_surfaceReady(JNIEnv* env, jclass clazz, jint w, jint h) {
+Java_com_cartz_console_NativeBridge_surfaceReady(JNIEnv* env, jclass clazz, jint w, jint h) {
     g_surfaceWidth  = w;
     g_surfaceHeight = h;
     LOGI("NativeBridge: Host viewport surface layout geometry set to: %dx%d", w, h);
@@ -429,7 +429,7 @@ static void bka_update_texture_impl(int textureId) {
 }
 
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_nativeUpdateInput(JNIEnv* env, jclass clazz,
+Java_com_cartz_console_NativeBridge_nativeUpdateInput(JNIEnv* env, jclass clazz,
                                                     jint buttons,
                                                     jfloat stickX, jfloat stickY) {
     pthread_mutex_lock(&g_inputMutex);
@@ -493,14 +493,14 @@ extern "C" void bka_native_update_input(int buttons, float sx, float sy) {
 
 // JNI wrapper kept for legacy paths; forwards to the C impl.
 JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_updateTexture(JNIEnv*, jclass, jint textureId) {
+Java_com_cartz_console_NativeBridge_updateTexture(JNIEnv*, jclass, jint textureId) {
     bka_update_texture_impl(textureId);
 }
 
 } // extern "C"
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dkrwrapper_NativeBridge_setVirtualInput(JNIEnv* env, jclass clazz, jint buttons, jint stickX, jint stickY) {
+Java_com_cartz_console_NativeBridge_setVirtualInput(JNIEnv* env, jclass clazz, jint buttons, jint stickX, jint stickY) {
     gVirtualButtons = (unsigned short)buttons;
     gVirtualStickX = (signed char)stickX;
     gVirtualStickY = (signed char)stickY;
@@ -510,7 +510,7 @@ Java_com_dkrwrapper_NativeBridge_setVirtualInput(JNIEnv* env, jclass clazz, jint
 extern "C" bool Cartz_MountRom(const char* cartz_path);
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_dkrwrapper_NativeBridge_nativeMountCartz(JNIEnv* env, jclass /*cls*/, jstring jPath) {
+Java_com_cartz_console_NativeBridge_nativeMountCartz(JNIEnv* env, jclass /*cls*/, jstring jPath) {
     if (!jPath) return JNI_FALSE;
     const char* cPath = env->GetStringUTFChars(jPath, nullptr);
     bool ok = Cartz_MountRom(cPath);

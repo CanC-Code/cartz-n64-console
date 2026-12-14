@@ -651,7 +651,7 @@ void VideoPlugin_OutputFrameTexture(uint32_t hostTextureId) {
                     g_bka_real_frame_count = 1;
                     // Also drop a heartbeat file that MainActivity's
                     // AlarmManager check reads.
-                    FILE* hb = fopen("/data/user/0/com.dkrwrapper/files/last_frame.txt", "w");
+                    FILE* hb = fopen("/data/user/0/com.cartz.console/files/last_frame.txt", "w");
                     if (hb) {
                         struct timespec ts;
                         clock_gettime(CLOCK_REALTIME, &ts);

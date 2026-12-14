@@ -1,4 +1,4 @@
-package com.dkrwrapper;
+package com.cartz.console;
 
 import android.content.res.AssetManager;
 import android.view.Surface;
@@ -6,11 +6,11 @@ import android.view.Surface;
 public class NativeBridge {
 
     static {
-        System.loadLibrary("dkrwrapper");
+        System.loadLibrary("cartzconsole");
     }
 
     // Still used for context initialization in the C++ layer
-    public static native void nativeInit(OtrService service);
+    public static native void nativeInit(Object context);
 
     // REMOVED: runOtrGeneration (Moved to OtrService.java)
 

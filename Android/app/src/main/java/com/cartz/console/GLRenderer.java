@@ -1,5 +1,5 @@
 // File: Android/app/src/main/java/com/dkrwrapper/GLRenderer.java
-package com.dkrwrapper;
+package com.cartz.console;
 
 import android.content.Context;
 import android.content.res.AssetManager;

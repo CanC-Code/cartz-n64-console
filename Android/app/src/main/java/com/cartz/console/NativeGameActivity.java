@@ -1,4 +1,4 @@
-package com.dkrwrapper;
+package com.cartz.console;
 
 import android.app.Activity;
 import android.os.Build;
@@ -10,7 +10,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 public class NativeGameActivity extends Activity {
-    static { System.loadLibrary("dkrwrapper"); }
+    static { System.loadLibrary("cartzconsole"); }
 
     
 

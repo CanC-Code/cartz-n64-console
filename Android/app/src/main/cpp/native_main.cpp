@@ -14,7 +14,7 @@ extern "C" void init_png_texture_loader(const char* base_path);
 #include <unistd.h>
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_dkrwrapper_Native_isEngineRunning(JNIEnv* env, jclass /*cls*/) {
+Java_com_cartz_console_Native_isEngineRunning(JNIEnv* env, jclass /*cls*/) {
     extern uint8_t* gN64_RDRAM;
     extern uint8_t* gVideoCurrFramebuffer;
     bool running = (gN64_RDRAM != nullptr) && (gVideoCurrFramebuffer != nullptr);
@@ -178,7 +178,7 @@ static void dumpFramebufferPPM(int frame_num) {
     if (!gN64_RDRAM) return;
     uint16_t* fb = (uint16_t*)(gN64_RDRAM + g_active_fb_offset);
     char path[256];
-    snprintf(path, sizeof(path), "/data/data/com.dkrwrapper/files/fb_%04d.ppm", frame_num);
+    snprintf(path, sizeof(path), "/data/data/com.cartz.console/files/fb_%04d.ppm", frame_num);
     FILE* f = fopen(path, "wb");
     if (!f) return;
     fprintf(f, "P6\n292 240\n255\n");
@@ -293,7 +293,7 @@ void android_main(android_app* app) {
     bka_install_segv_handler();
 
     // --- PORT: INIT PNG LOADER ---
-    init_png_texture_loader("/data/data/com.dkrwrapper/files/extractor/assets/.vanilla/us.v80/");
+    init_png_texture_loader("/data/data/com.cartz.console/files/extractor/assets/.vanilla/us.v80/");
     // --- END PORT ---
     
     app->onAppCmd = onAppCmd;
@@ -358,7 +358,7 @@ static void bka_draw_palette_bar(jint* out, int W, int H) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dkrwrapper_Native_fillArgb(JNIEnv* env, jobject /*thiz*/, jintArray outArr) {
+Java_com_cartz_console_Native_fillArgb(JNIEnv* env, jobject /*thiz*/, jintArray outArr) {
     if (!outArr) return;
     jint* out = env->GetIntArrayElements(outArr, nullptr);
     if (!out) return;
@@ -418,7 +418,7 @@ Java_com_dkrwrapper_Native_fillArgb(JNIEnv* env, jobject /*thiz*/, jintArray out
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dkrwrapper_Native_startEngine(JNIEnv* env, jobject /*thiz*/, jstring dir) {
+Java_com_cartz_console_Native_startEngine(JNIEnv* env, jobject /*thiz*/, jstring dir) {
     if (!dir) return;
     const char* cdir = env->GetStringUTFChars(dir, nullptr);
     if (!cdir) return;

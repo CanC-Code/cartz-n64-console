@@ -1,4 +1,4 @@
-package com.dkrwrapper;
+package com.cartz.console;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -21,18 +21,16 @@ public class BkaService extends Service {
     private static final String TAG = "BKA-Service";
     private static final String CHANNEL = "bka_stream";
     private static final int NOTIF_ID = 0xB14;
-
-    private StreamServer server;
-    private boolean engineStarted = false;
+private boolean engineStarted = false;
     private boolean extractionLaunched = false;
 
     private final BroadcastReceiver extractReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (OtrService.ACTION_OTR_COMPLETE.equals(action)) {
+            if ("com.cartz.console.ACTION_COMPLETE".equals(action)) {
                 Log.i(TAG, "extraction complete -> starting engine");
                 startEngineWhenReady();
-            } else if (OtrService.ACTION_OTR_ERROR.equals(action)) {
+            } else if ("com.cartz.console.ACTION_ERROR".equals(action)) {
                 Log.e(TAG, "extraction failed: " + intent.getStringExtra("message"));
                 notifyUser("ROM extraction failed");
             }
@@ -105,9 +103,7 @@ public class BkaService extends Service {
         // Start HTTP server first so Chrome has something to connect to
         if (server == null) {
             try {
-                StreamServer.setContext(this);
-                server = new StreamServer();
-                Thread t = new Thread(() -> server.serve(), "BKA-Stream-Accept");
+Thread t = new Thread(() -> server.serve(), "BKA-Stream-Accept");
                 t.setDaemon(true);
                 t.start();
             } catch (Exception e) {
@@ -139,8 +135,8 @@ public class BkaService extends Service {
 
         // Register for OtrService broadcasts
         IntentFilter f = new IntentFilter();
-        f.addAction(OtrService.ACTION_OTR_COMPLETE);
-        f.addAction(OtrService.ACTION_OTR_ERROR);
+        f.addAction("com.cartz.console.ACTION_COMPLETE");
+        f.addAction("com.cartz.console.ACTION_ERROR");
         LocalBroadcastManager.getInstance(this).registerReceiver(extractReceiver, f);
 
         // Decide what to do: extract if needed, else boot straight to engine
@@ -306,8 +302,7 @@ public class BkaService extends Service {
         Log.e(TAG, "BKA-SVC-DESTROY onDestroy fired");
         try { LocalBroadcastManager.getInstance(this).unregisterReceiver(extractReceiver); }
         catch (Exception ignored) {}
-        if (server != null) server.stop();
-        super.onDestroy();
+super.onDestroy();
     }
 
     @Override

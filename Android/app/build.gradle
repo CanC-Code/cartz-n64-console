@@ -8,14 +8,14 @@ android {
             keepDebugSymbols += ['**/*.so']
         }
     }
-    namespace 'com.dkrwrapper'
+    namespace 'com.cartz.console'
     compileSdk 34
 
     defaultConfig {
         ndk {
             debugSymbolLevel 'FULL'
         }
-        applicationId "com.dkrwrapper"
+        applicationId "com.cartz.console"
         minSdk 26
         targetSdk 34
         versionCode 1

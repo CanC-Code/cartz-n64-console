@@ -35,7 +35,7 @@ extern "C" {
 
 #include <cstdarg>
 static void diag_log(const char* tag, const char* fmt, ...) {
-    FILE* f = fopen("/data/user/0/com.dkrwrapper/files/diag.log", "a");
+    FILE* f = fopen("/data/user/0/com.cartz.console/files/diag.log", "a");
     if (!f) return;
     fprintf(f, "%s: ", tag);
     va_list ap;
@@ -90,7 +90,7 @@ static std::unordered_map<uint32_t, TextureHeader*> g_texture_cache_2d = []() {
 static std::unordered_map<uint32_t, std::string> g_png_paths_3d;
 static std::unordered_map<uint32_t, std::string> g_png_paths_2d;
 
-static std::string g_base_path = "/data/data/com.dkrwrapper/files/extractor/assets/.vanilla/us.v80/";
+static std::string g_base_path = "/data/data/com.cartz.console/files/extractor/assets/.vanilla/us.v80/";
 static std::atomic<bool> g_initialized{false};
 static std::mutex g_init_mutex;
 
