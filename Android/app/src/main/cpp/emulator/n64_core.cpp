@@ -57,6 +57,7 @@ struct VR4300State {
     uint32_t mi_intr      = 0;
     uint32_t mi_intr_mask = 0;
     uint32_t fcr31        = 0;
+    uint64_t fpr[32]{};
 };
 
 static VR4300State s_cpu;
@@ -184,6 +185,10 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x02u;
         return;
     }
+    if (paddr >= 0x1FC00000u && paddr < 0x1FC00800u && gN64_PIF_Base) {
+        gN64_PIF_Base[(paddr - 0x1FC00000u) >> 2] = val;
+        return;
+    }
     static uint32_t s_mmio_wr_logs = 0;
     if (s_mmio_wr_logs++ < 40) {
         LOGI("MMIO write paddr=0x%08X val=0x%08X pc=0x%08X", paddr, val, s_cpu.pc);
@@ -197,6 +202,15 @@ static inline uint16_t be16(const uint8_t* p) {
 static inline void wr_be16(uint8_t* p, uint16_t v) {
     p[0] = (uint8_t)(v >> 8);
     p[1] = (uint8_t)(v);
+}
+
+static inline uint64_t be64(const uint8_t* p) {
+    return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
+}
+
+static inline void wr_be64(uint8_t* p, uint64_t v) {
+    wr_be32(p,     (uint32_t)(v >> 32));
+    wr_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
 }
 
 static void step_vr4300() {
@@ -376,6 +390,35 @@ static void step_vr4300() {
         }
         case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
         case 0x2F: break; // CACHE (no-op)
+        case 0x31: { // LWC1
+            uint32_t w = mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm);
+            s_cpu.fpr[rt] = (s_cpu.fpr[rt] & 0xFFFFFFFF00000000ULL) | (uint64_t)w;
+            break;
+        }
+        case 0x35: { // LDC1
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 7u < 0x00800000u) s_cpu.fpr[rt] = be64(gN64_RDRAM + pa);
+            break;
+        }
+        case 0x37: { // LD (64-bit load)
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 7u < 0x00800000u) s_cpu.gpr[rt] = be64(gN64_RDRAM + pa);
+            break;
+        }
+        case 0x39: { // SWC1
+            mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)(s_cpu.fpr[rt] & 0xFFFFFFFFu));
+            break;
+        }
+        case 0x3D: { // SDC1
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 7u < 0x00800000u) wr_be64(gN64_RDRAM + pa, s_cpu.fpr[rt]);
+            break;
+        }
+        case 0x3F: { // SD (64-bit store)
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
+            if (pa + 7u < 0x00800000u) wr_be64(gN64_RDRAM + pa, s_cpu.gpr[rt]);
+            break;
+        }
         default: {
             static uint32_t s_unimpl_logs = 0;
             if (s_unimpl_logs++ < 25) {
