@@ -851,9 +851,7 @@ static void step_vr4300() {
             break;
         }
         case 0x21: { // LH
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 1u) { trigger_vr4300_exception(4u, va, true); break; }
-            uint32_t pa = va & 0x1FFFFFFFu;
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int16_t)be16(gN64_RDRAM + pa);
             break;
         }
@@ -866,21 +864,14 @@ static void step_vr4300() {
             s_cpu.gpr[rt] = (int64_t)(int32_t)res;
             break;
         }
-        case 0x23: { // LW
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 3u) { trigger_vr4300_exception(4u, va, true); break; }
-            s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32(va);
-            break;
-        }
+        case 0x23: s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LW
         case 0x24: { // LBU
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)gN64_RDRAM[pa];
             break;
         }
         case 0x25: { // LHU
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 1u) { trigger_vr4300_exception(4u, va, true); break; }
-            uint32_t pa = va & 0x1FFFFFFFu;
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)be16(gN64_RDRAM + pa);
             break;
         }
@@ -893,21 +884,14 @@ static void step_vr4300() {
             s_cpu.gpr[rt] = (int64_t)(int32_t)res;
             break;
         }
-        case 0x27: { // LWU
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 3u) { trigger_vr4300_exception(4u, va, true); break; }
-            s_cpu.gpr[rt] = (uint64_t)mem_read32(va);
-            break;
-        }
+        case 0x27: s_cpu.gpr[rt] = (uint64_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LWU
         case 0x28: { // SB
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) gN64_RDRAM[pa] = (uint8_t)s_cpu.gpr[rt];
             break;
         }
         case 0x29: { // SH
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 1u) { trigger_vr4300_exception(5u, va, true); break; }
-            uint32_t pa = va & 0x1FFFFFFFu;
+            uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa + 1u < 0x00800000u) wr_be16(gN64_RDRAM + pa, (uint16_t)s_cpu.gpr[rt]);
             break;
         }
@@ -919,12 +903,7 @@ static void step_vr4300() {
             mem_write32(addr & ~3u, (word & ~mask) | ((uint32_t)s_cpu.gpr[rt] >> shift));
             break;
         }
-        case 0x2B: { // SW
-            uint32_t va = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
-            if (va & 3u) { trigger_vr4300_exception(5u, va, true); break; }
-            mem_write32(va, (uint32_t)s_cpu.gpr[rt]);
-            break;
-        }
+        case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
         case 0x2E: { // SWR
             uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
             uint32_t word = mem_read32(addr & ~3u);
