@@ -800,6 +800,11 @@ static void step_vr4300() {
         }
     }
     if (next_pc < 0x80000000u) {
+        if (!s_cpu.in_delay_slot && instr == 0x0320F809u && next_pc == 0x03400008u) {
+            next_pc = after_slot;
+        }
+    }
+    if (next_pc < 0x80000000u) {
         static bool s_logged_bad_pc = false;
         if (!s_logged_bad_pc) {
             s_logged_bad_pc = true;
