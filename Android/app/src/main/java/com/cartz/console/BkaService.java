@@ -186,6 +186,7 @@ private boolean engineStarted = false;
 
     private void launchExtraction(File rom) {
         extractionLaunched = true;
+Intent svc = new Intent(this, BkaService.class);
 svc.putExtra("uri", Uri.fromFile(rom).toString());
         svc.putExtra("outDir", getFilesDir().getAbsolutePath());
         svc.putExtra("version", "us");
