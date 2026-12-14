@@ -1,6 +1,7 @@
 #include "n64_os_types_cpp.h"
 #include <android/log.h>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -26,6 +27,15 @@ extern "C" {
 
 static constexpr uint32_t RDRAM_MASK = 0x007FFFFFu; // 8 MB RDRAM
 
+static inline uint16_t be16(const uint8_t* p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static inline void wr_be16(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)(v);
+}
+
 static inline uint32_t be32(const uint8_t* p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
@@ -38,6 +48,15 @@ static inline void wr_be32(uint8_t* p, uint32_t v) {
     p[3] = (uint8_t)(v);
 }
 
+static inline uint64_t be64(const uint8_t* p) {
+    return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
+}
+
+static inline void wr_be64(uint8_t* p, uint64_t v) {
+    wr_be32(p,     (uint32_t)(v >> 32));
+    wr_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
+}
+
 struct VR4300State {
     uint64_t gpr[32]{};
     uint64_t hi = 0;
@@ -45,11 +64,19 @@ struct VR4300State {
     uint32_t pc = 0;
     uint32_t next_pc = 0;
     bool in_delay_slot = false;
+    bool ll_bit = false;
     uint32_t cp0[32]{};
 
     // PI DMA registers
     uint32_t pi_dram_addr = 0;
     uint32_t pi_cart_addr = 0;
+
+    // SI PIF DMA registers & local 64-byte PIF RAM
+    uint32_t si_dram_addr = 0;
+    uint8_t  pif_ram[64]{};
+
+    // SP status
+    uint32_t sp_status = 0x00000001u; // SP_STATUS_HALT
 
     // VI & MI registers
     uint32_t vi_origin    = 0x00100000u;
@@ -62,6 +89,67 @@ struct VR4300State {
 
 static VR4300State s_cpu;
 static std::atomic<bool> s_running{false};
+
+static void process_pif_joybus() {
+    // Parse standard N64 PIF Joybus command block in s_cpu.pif_ram
+    int idx = 0;
+    int ch = 0;
+    while (idx < 63) {
+        uint8_t tx = s_cpu.pif_ram[idx];
+        if (tx == 0xFE) break;
+        if (tx == 0xFF || tx == 0x00) {
+            if (tx == 0x00) ch++;
+            idx++;
+            continue;
+        }
+        if (idx + 1 >= 64) break;
+        uint8_t rx = s_cpu.pif_ram[idx + 1];
+        if ((rx & 0xC0u) != 0) {
+            idx += 2;
+            continue;
+        }
+        int cmd_off = idx + 2;
+        int resp_off = cmd_off + tx;
+        if (resp_off + rx > 64) break;
+
+        uint8_t cmd = s_cpu.pif_ram[cmd_off];
+        if (cmd == 0x00 || cmd == 0xFF) {
+            // Info / Reset
+            if (ch == 0 && rx >= 3) {
+                // Standard N64 Controller on Port 1
+                s_cpu.pif_ram[resp_off + 0] = 0x05;
+                s_cpu.pif_ram[resp_off + 1] = 0x00;
+                s_cpu.pif_ram[resp_off + 2] = 0x02;
+            } else if (ch == 4 && rx >= 3) {
+                // 4K EEPROM (DKR save chip)
+                s_cpu.pif_ram[resp_off + 0] = 0x00;
+                s_cpu.pif_ram[resp_off + 1] = 0x80;
+                s_cpu.pif_ram[resp_off + 2] = 0x00;
+            } else {
+                s_cpu.pif_ram[idx + 1] |= 0x80u; // No response on ports 2..4
+            }
+        } else if (cmd == 0x01) {
+            // Read Controller State
+            if (ch == 0 && rx >= 4) {
+                s_cpu.pif_ram[resp_off + 0] = 0x00;
+                s_cpu.pif_ram[resp_off + 1] = 0x00;
+                s_cpu.pif_ram[resp_off + 2] = 0x00;
+                s_cpu.pif_ram[resp_off + 3] = 0x00;
+            } else {
+                s_cpu.pif_ram[idx + 1] |= 0x80u;
+            }
+        } else if (cmd == 0x04 && rx >= 8) {
+            // EEPROM Read Block (8 bytes zeroed)
+            std::memset(&s_cpu.pif_ram[resp_off], 0, 8);
+        } else if (cmd == 0x05 && rx >= 1) {
+            // EEPROM Write Block
+            s_cpu.pif_ram[resp_off] = 0x00;
+        }
+        ch++;
+        idx = resp_off + rx;
+    }
+    s_cpu.pif_ram[63] = 0x00;
+}
 
 static uint32_t mem_read32(uint32_t vaddr) {
     uint32_t paddr = vaddr & 0x1FFFFFFFu;
@@ -78,6 +166,9 @@ static uint32_t mem_read32(uint32_t vaddr) {
         if (s_mmio_rd_logs++ < 30) {
             LOGI("MMIO read paddr=0x%08X pc=0x%08X mi_intr=0x%02X mask=0x%02X", paddr, s_cpu.pc, s_cpu.mi_intr, s_cpu.mi_intr_mask);
         }
+        if (paddr == 0x04040010u) return s_cpu.sp_status; // SP_STATUS_REG
+        if (paddr == 0x04040014u) return 0; // SP_DMA_FULL
+        if (paddr == 0x04040018u) return 0; // SP_DMA_BUSY
         if (paddr == 0x04300008u) { // MI_INTR_REG
             uint32_t reg_intr = gN64_Reg_Base ? gN64_Reg_Base[0x00300008 / 4] : 0u;
             return s_cpu.mi_intr | reg_intr;
@@ -87,7 +178,11 @@ static uint32_t mem_read32(uint32_t vaddr) {
         if (paddr == 0x04400008u) return s_cpu.vi_width;
         if (paddr == 0x04400010u) return ((s_cpu.cp0[9] >> 10) % 262u) & ~1u; // VI_CURRENT scanline
         if (paddr == 0x04600010u) return 0; // PI_STATUS idle
+        if (paddr == 0x04800018u) return (s_cpu.mi_intr & 0x02u) ? 0x1000u : 0u; // SI_STATUS_REG
         return 0;
+    }
+    if (paddr >= 0x1FC007C0u && paddr < 0x1FC00800u) {
+        return be32(&s_cpu.pif_ram[paddr - 0x1FC007C0u]);
     }
     if (paddr >= 0x1FC00000u && paddr < 0x1FC00800u && gN64_PIF_Base) {
         return gN64_PIF_Base[(paddr - 0x1FC00000u) >> 2];
@@ -168,7 +263,10 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         }
         return;
     }
-    if (paddr == 0x04040010u) { // SP_STATUS_REG (bit 3 clears SP interrupt, bit 4 sets it)
+    if (paddr == 0x04040010u) { // SP_STATUS_REG
+        if (val & 0x01u) s_cpu.sp_status &= ~0x01u; // clear HALT
+        if (val & 0x02u) s_cpu.sp_status |=  0x01u; // set HALT
+        if (val & 0x04u) s_cpu.sp_status &= ~0x02u; // clear BROKE
         if (val & 0x08u) {
             s_cpu.mi_intr &= ~0x01u;
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x01u;
@@ -176,6 +274,12 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if (val & 0x10u) {
             s_cpu.mi_intr |= 0x01u;
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x01u;
+        }
+        // When RSP task starts (clear halt), complete immediately and raise SP + DP interrupts
+        if ((val & 0x01u) && !(val & 0x02u)) {
+            s_cpu.sp_status |= 0x03u; // HALT | BROKE
+            s_cpu.mi_intr |= 0x21u;   // MI_INTR_SP | MI_INTR_DP
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x21u;
         }
         return;
     }
@@ -189,9 +293,35 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x04u;
         return;
     }
+    if (paddr == 0x04800000u) { // SI_DRAM_ADDR
+        s_cpu.si_dram_addr = val & RDRAM_MASK;
+        return;
+    }
+    if (paddr == 0x04800004u) { // SI_PIF_ADDR_RD64B (PIF RAM -> RDRAM)
+        process_pif_joybus();
+        if ((uint64_t)s_cpu.si_dram_addr + 64u <= 0x00800000u) {
+            std::memcpy(gN64_RDRAM + s_cpu.si_dram_addr, s_cpu.pif_ram, 64);
+        }
+        s_cpu.mi_intr |= 0x02u; // MI_INTR_SI
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x02u;
+        return;
+    }
+    if (paddr == 0x04800010u) { // SI_PIF_ADDR_WR64B (RDRAM -> PIF RAM)
+        if ((uint64_t)s_cpu.si_dram_addr + 64u <= 0x00800000u) {
+            std::memcpy(s_cpu.pif_ram, gN64_RDRAM + s_cpu.si_dram_addr, 64);
+        }
+        process_pif_joybus();
+        s_cpu.mi_intr |= 0x02u; // MI_INTR_SI
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x02u;
+        return;
+    }
     if (paddr == 0x04800018u) { // SI_STATUS_REG clears SI interrupt
         s_cpu.mi_intr &= ~0x02u;
         if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x02u;
+        return;
+    }
+    if (paddr >= 0x1FC007C0u && paddr < 0x1FC00800u) {
+        wr_be32(&s_cpu.pif_ram[paddr - 0x1FC007C0u], val);
         return;
     }
     if (paddr >= 0x1FC00000u && paddr < 0x1FC00800u && gN64_PIF_Base) {
@@ -204,22 +334,30 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
     }
 }
 
-static inline uint16_t be16(const uint8_t* p) {
-    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+static inline float fpr_get_f32(uint32_t reg) {
+    uint32_t bits = (uint32_t)(s_cpu.fpr[reg] & 0xFFFFFFFFu);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(float));
+    return f;
 }
 
-static inline void wr_be16(uint8_t* p, uint16_t v) {
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)(v);
+static inline void fpr_set_f32(uint32_t reg, float f) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(float));
+    s_cpu.fpr[reg] = (s_cpu.fpr[reg] & 0xFFFFFFFF00000000ULL) | (uint64_t)bits;
 }
 
-static inline uint64_t be64(const uint8_t* p) {
-    return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
+static inline double fpr_get_f64(uint32_t reg) {
+    uint64_t bits = s_cpu.fpr[reg];
+    double d = 0.0;
+    std::memcpy(&d, &bits, sizeof(double));
+    return d;
 }
 
-static inline void wr_be64(uint8_t* p, uint64_t v) {
-    wr_be32(p,     (uint32_t)(v >> 32));
-    wr_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
+static inline void fpr_set_f64(uint32_t reg, double d) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &d, sizeof(double));
+    s_cpu.fpr[reg] = bits;
 }
 
 static void step_vr4300() {
@@ -259,8 +397,14 @@ static void step_vr4300() {
                     take_branch = true;
                     branch_target = (uint32_t)s_cpu.gpr[rs];
                     break; // JALR
+                case 0x0F: break; // SYNC
                 case 0x10: s_cpu.gpr[rd] = (int64_t)s_cpu.hi; break; // MFHI
+                case 0x11: s_cpu.hi = s_cpu.gpr[rs]; break;          // MTHI
                 case 0x12: s_cpu.gpr[rd] = (int64_t)s_cpu.lo; break; // MFLO
+                case 0x13: s_cpu.lo = s_cpu.gpr[rs]; break;          // MTLO
+                case 0x14: s_cpu.gpr[rd] = s_cpu.gpr[rt] << (s_cpu.gpr[rs] & 0x3Fu); break;            // DSLLV
+                case 0x16: s_cpu.gpr[rd] = s_cpu.gpr[rt] >> (s_cpu.gpr[rs] & 0x3Fu); break;            // DSRLV
+                case 0x17: s_cpu.gpr[rd] = (uint64_t)((int64_t)s_cpu.gpr[rt] >> (s_cpu.gpr[rs] & 0x3Fu)); break; // DSRAV
                 case 0x18: { // MULT
                     int64_t prod = (int64_t)(int32_t)s_cpu.gpr[rs] * (int64_t)(int32_t)s_cpu.gpr[rt];
                     s_cpu.lo = (uint64_t)(int64_t)(int32_t)(prod & 0xFFFFFFFFLL);
@@ -289,6 +433,28 @@ static void step_vr4300() {
                     }
                     break;
                 }
+                case 0x1C: { // DMULT
+                    __int128 prod = (__int128)(int64_t)s_cpu.gpr[rs] * (__int128)(int64_t)s_cpu.gpr[rt];
+                    s_cpu.lo = (uint64_t)prod;
+                    s_cpu.hi = (uint64_t)(prod >> 64);
+                    break;
+                }
+                case 0x1D: { // DMULTU
+                    unsigned __int128 prod = (unsigned __int128)s_cpu.gpr[rs] * (unsigned __int128)s_cpu.gpr[rt];
+                    s_cpu.lo = (uint64_t)prod;
+                    s_cpu.hi = (uint64_t)(prod >> 64);
+                    break;
+                }
+                case 0x1E: { // DDIV
+                    int64_t a = (int64_t)s_cpu.gpr[rs], b = (int64_t)s_cpu.gpr[rt];
+                    if (b != 0) { s_cpu.lo = (uint64_t)(a / b); s_cpu.hi = (uint64_t)(a % b); }
+                    break;
+                }
+                case 0x1F: { // DDIVU
+                    uint64_t a = s_cpu.gpr[rs], b = s_cpu.gpr[rt];
+                    if (b != 0) { s_cpu.lo = a / b; s_cpu.hi = a % b; }
+                    break;
+                }
                 case 0x20:
                 case 0x21: s_cpu.gpr[rd] = (int64_t)(int32_t)((uint32_t)s_cpu.gpr[rs] + (uint32_t)s_cpu.gpr[rt]); break; // ADD/ADDU
                 case 0x22:
@@ -296,12 +462,19 @@ static void step_vr4300() {
                 case 0x24: s_cpu.gpr[rd] = s_cpu.gpr[rs] & s_cpu.gpr[rt]; break; // AND
                 case 0x25: s_cpu.gpr[rd] = s_cpu.gpr[rs] | s_cpu.gpr[rt]; break; // OR
                 case 0x26: s_cpu.gpr[rd] = s_cpu.gpr[rs] ^ s_cpu.gpr[rt]; break; // XOR
+                case 0x27: s_cpu.gpr[rd] = ~(s_cpu.gpr[rs] | s_cpu.gpr[rt]); break; // NOR
                 case 0x2A: s_cpu.gpr[rd] = ((int64_t)s_cpu.gpr[rs] < (int64_t)s_cpu.gpr[rt]) ? 1 : 0; break; // SLT
                 case 0x2B: s_cpu.gpr[rd] = ((uint64_t)s_cpu.gpr[rs] < (uint64_t)s_cpu.gpr[rt]) ? 1 : 0; break; // SLTU
                 case 0x2C:
                 case 0x2D: s_cpu.gpr[rd] = s_cpu.gpr[rs] + s_cpu.gpr[rt]; break; // DADD/DADDU
                 case 0x2E:
                 case 0x2F: s_cpu.gpr[rd] = s_cpu.gpr[rs] - s_cpu.gpr[rt]; break; // DSUB/DSUBU
+                case 0x38: s_cpu.gpr[rd] = s_cpu.gpr[rt] << sa; break; // DSLL
+                case 0x3A: s_cpu.gpr[rd] = s_cpu.gpr[rt] >> sa; break; // DSRL
+                case 0x3B: s_cpu.gpr[rd] = (uint64_t)((int64_t)s_cpu.gpr[rt] >> sa); break; // DSRA
+                case 0x3C: s_cpu.gpr[rd] = s_cpu.gpr[rt] << (sa + 32u); break; // DSLL32
+                case 0x3E: s_cpu.gpr[rd] = s_cpu.gpr[rt] >> (sa + 32u); break; // DSRL32
+                case 0x3F: s_cpu.gpr[rd] = (uint64_t)((int64_t)s_cpu.gpr[rt] >> (sa + 32u)); break; // DSRA32
                 default: break;
             }
             break;
@@ -347,26 +520,106 @@ static void step_vr4300() {
             } else if (rs == 0x04) {
                 uint32_t v = (uint32_t)s_cpu.gpr[rt];
                 if (rd == 13) {
-                    // Only IP0/IP1 (bits 8..9) are software-writable in Cause
                     s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x0300u) | (v & 0x0300u);
                 } else {
                     s_cpu.cp0[rd] = v;
                     if (rd == 11) {
-                        // Writing Compare clears timer interrupt IP7 (bit 15)
                         s_cpu.cp0[13] &= ~0x8000u;
                     }
                 }
             } else if (rs == 0x10 && fn == 0x18) { // ERET
-                s_cpu.cp0[12] &= ~0x00000002u; // Clear EXL
-                next_pc = s_cpu.cp0[14];       // Jump to EPC
+                s_cpu.cp0[12] &= ~0x00000002u;
+                next_pc = s_cpu.cp0[14];
             }
             break;
         }
-        case 0x11: { // COP1 (FPU control regs for osInitialize)
-            if (rs == 0x02 && rd == 31) {
-                s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.fcr31; // CFC1
-            } else if (rs == 0x06 && rd == 31) {
-                s_cpu.fcr31 = (uint32_t)s_cpu.gpr[rt];         // CTC1
+        case 0x11: { // COP1 (Full MIPS III FPU)
+            uint32_t fs = rd;
+            uint32_t ft = rt;
+            uint32_t fd = sa;
+            if (rs == 0x00) { // MFC1
+                s_cpu.gpr[rt] = (int64_t)(int32_t)(uint32_t)(s_cpu.fpr[fs] & 0xFFFFFFFFu);
+            } else if (rs == 0x01) { // DMFC1
+                s_cpu.gpr[rt] = s_cpu.fpr[fs];
+            } else if (rs == 0x02) { // CFC1
+                if (fs == 31) s_cpu.gpr[rt] = (int64_t)(int32_t)s_cpu.fcr31;
+                else if (fs == 0) s_cpu.gpr[rt] = 0x00000B00;
+            } else if (rs == 0x04) { // MTC1
+                s_cpu.fpr[fs] = (s_cpu.fpr[fs] & 0xFFFFFFFF00000000ULL) | (uint32_t)s_cpu.gpr[rt];
+            } else if (rs == 0x05) { // DMTC1
+                s_cpu.fpr[fs] = s_cpu.gpr[rt];
+            } else if (rs == 0x06) { // CTC1
+                if (fs == 31) s_cpu.fcr31 = (uint32_t)s_cpu.gpr[rt];
+            } else if (rs == 0x08) { // BC1F / BC1T / BC1FL / BC1TL
+                bool cond = ((s_cpu.fcr31 >> 23) & 1u) != 0u;
+                bool tf = (rt & 1u) != 0u;
+                bool likely = (rt & 2u) != 0u;
+                if (cond == tf) { take_branch = true; branch_target = br_target; }
+                else if (likely) { next_pc = after_slot; }
+            } else if (rs == 0x10) { // Single precision (.S)
+                float a = fpr_get_f32(fs);
+                float b = fpr_get_f32(ft);
+                switch (fn) {
+                    case 0x00: fpr_set_f32(fd, a + b); break;       // ADD.S
+                    case 0x01: fpr_set_f32(fd, a - b); break;       // SUB.S
+                    case 0x02: fpr_set_f32(fd, a * b); break;       // MUL.S
+                    case 0x03: fpr_set_f32(fd, b != 0.0f ? a / b : 0.0f); break; // DIV.S
+                    case 0x04: fpr_set_f32(fd, std::sqrtf(a)); break; // SQRT.S
+                    case 0x05: fpr_set_f32(fd, std::fabsf(a)); break; // ABS.S
+                    case 0x06: fpr_set_f32(fd, a); break;           // MOV.S
+                    case 0x07: fpr_set_f32(fd, -a); break;          // NEG.S
+                    case 0x0C: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::lrintf(a); break;  // ROUND.W.S
+                    case 0x0D: s_cpu.fpr[fd] = (uint32_t)(int32_t)a; break;               // TRUNC.W.S
+                    case 0x0E: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::ceilf(a); break;   // CEIL.W.S
+                    case 0x0F: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::floorf(a); break;  // FLOOR.W.S
+                    case 0x21: fpr_set_f64(fd, (double)a); break;   // CVT.D.S
+                    case 0x24: s_cpu.fpr[fd] = (uint32_t)(int32_t)a; break;               // CVT.W.S
+                    default:
+                        if ((fn & 0x30u) == 0x30u) { // C.cond.S
+                            bool un = std::isnan(a) || std::isnan(b);
+                            bool eq = !un && (a == b);
+                            bool lt = !un && (a < b);
+                            bool res = ((fn & 1u) && un) || ((fn & 2u) && eq) || ((fn & 4u) && lt);
+                            if (res) s_cpu.fcr31 |= (1u << 23); else s_cpu.fcr31 &= ~(1u << 23);
+                        }
+                        break;
+                }
+            } else if (rs == 0x11) { // Double precision (.D)
+                double a = fpr_get_f64(fs);
+                double b = fpr_get_f64(ft);
+                switch (fn) {
+                    case 0x00: fpr_set_f64(fd, a + b); break;       // ADD.D
+                    case 0x01: fpr_set_f64(fd, a - b); break;       // SUB.D
+                    case 0x02: fpr_set_f64(fd, a * b); break;       // MUL.D
+                    case 0x03: fpr_set_f64(fd, b != 0.0 ? a / b : 0.0); break; // DIV.D
+                    case 0x04: fpr_set_f64(fd, std::sqrt(a)); break;  // SQRT.D
+                    case 0x05: fpr_set_f64(fd, std::fabs(a)); break;  // ABS.D
+                    case 0x06: fpr_set_f64(fd, a); break;           // MOV.D
+                    case 0x07: fpr_set_f64(fd, -a); break;          // NEG.D
+                    case 0x0C: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::lrint(a); break;
+                    case 0x0D: s_cpu.fpr[fd] = (uint32_t)(int32_t)a; break;
+                    case 0x0E: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::ceil(a); break;
+                    case 0x0F: s_cpu.fpr[fd] = (uint32_t)(int32_t)std::floor(a); break;
+                    case 0x20: fpr_set_f32(fd, (float)a); break;    // CVT.S.D
+                    case 0x24: s_cpu.fpr[fd] = (uint32_t)(int32_t)a; break; // CVT.W.D
+                    default:
+                        if ((fn & 0x30u) == 0x30u) { // C.cond.D
+                            bool un = std::isnan(a) || std::isnan(b);
+                            bool eq = !un && (a == b);
+                            bool lt = !un && (a < b);
+                            bool res = ((fn & 1u) && un) || ((fn & 2u) && eq) || ((fn & 4u) && lt);
+                            if (res) s_cpu.fcr31 |= (1u << 23); else s_cpu.fcr31 &= ~(1u << 23);
+                        }
+                        break;
+                }
+            } else if (rs == 0x14) { // Word fixed-point (.W)
+                int32_t w = (int32_t)(uint32_t)(s_cpu.fpr[fs] & 0xFFFFFFFFu);
+                if (fn == 0x20) fpr_set_f32(fd, (float)w);          // CVT.S.W
+                else if (fn == 0x21) fpr_set_f64(fd, (double)w);    // CVT.D.W
+            } else if (rs == 0x15) { // Long fixed-point (.L)
+                int64_t l = (int64_t)s_cpu.fpr[fs];
+                if (fn == 0x20) fpr_set_f32(fd, (float)l);          // CVT.S.L
+                else if (fn == 0x21) fpr_set_f64(fd, (double)l);    // CVT.D.L
             }
             break;
         }
@@ -398,6 +651,15 @@ static void step_vr4300() {
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (int64_t)(int16_t)be16(gN64_RDRAM + pa);
             break;
         }
+        case 0x22: { // LWL
+            uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            uint32_t word = mem_read32(addr & ~3u);
+            uint32_t shift = (addr & 3u) * 8u;
+            uint32_t mask = 0xFFFFFFFFu << shift;
+            uint32_t res = ((uint32_t)s_cpu.gpr[rt] & ~mask) | (word << shift);
+            s_cpu.gpr[rt] = (int64_t)(int32_t)res;
+            break;
+        }
         case 0x23: s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LW
         case 0x24: { // LBU
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
@@ -409,6 +671,16 @@ static void step_vr4300() {
             if (pa + 1u < 0x00800000u) s_cpu.gpr[rt] = (uint64_t)be16(gN64_RDRAM + pa);
             break;
         }
+        case 0x26: { // LWR
+            uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            uint32_t word = mem_read32(addr & ~3u);
+            uint32_t shift = (3u - (addr & 3u)) * 8u;
+            uint32_t mask = 0xFFFFFFFFu >> shift;
+            uint32_t res = ((uint32_t)s_cpu.gpr[rt] & ~mask) | (word >> shift);
+            s_cpu.gpr[rt] = (int64_t)(int32_t)res;
+            break;
+        }
+        case 0x27: s_cpu.gpr[rt] = (uint64_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm); break; // LWU
         case 0x28: { // SB
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa < 0x00800000u) gN64_RDRAM[pa] = (uint8_t)s_cpu.gpr[rt];
@@ -419,8 +691,29 @@ static void step_vr4300() {
             if (pa + 1u < 0x00800000u) wr_be16(gN64_RDRAM + pa, (uint16_t)s_cpu.gpr[rt]);
             break;
         }
+        case 0x2A: { // SWL
+            uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            uint32_t word = mem_read32(addr & ~3u);
+            uint32_t shift = (addr & 3u) * 8u;
+            uint32_t mask = 0xFFFFFFFFu >> shift;
+            mem_write32(addr & ~3u, (word & ~mask) | ((uint32_t)s_cpu.gpr[rt] >> shift));
+            break;
+        }
         case 0x2B: mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]); break; // SW
+        case 0x2E: { // SWR
+            uint32_t addr = (uint32_t)s_cpu.gpr[rs] + (int32_t)imm;
+            uint32_t word = mem_read32(addr & ~3u);
+            uint32_t shift = (3u - (addr & 3u)) * 8u;
+            uint32_t mask = 0xFFFFFFFFu << shift;
+            mem_write32(addr & ~3u, (word & ~mask) | ((uint32_t)s_cpu.gpr[rt] << shift));
+            break;
+        }
         case 0x2F: break; // CACHE (no-op)
+        case 0x30: { // LL
+            s_cpu.gpr[rt] = (int64_t)(int32_t)mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm);
+            s_cpu.ll_bit = true;
+            break;
+        }
         case 0x31: { // LWC1
             uint32_t w = mem_read32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm);
             s_cpu.fpr[rt] = (s_cpu.fpr[rt] & 0xFFFFFFFF00000000ULL) | (uint64_t)w;
@@ -434,6 +727,16 @@ static void step_vr4300() {
         case 0x37: { // LD (64-bit load)
             uint32_t pa = ((uint32_t)s_cpu.gpr[rs] + (int32_t)imm) & 0x1FFFFFFFu;
             if (pa + 7u < 0x00800000u) s_cpu.gpr[rt] = be64(gN64_RDRAM + pa);
+            break;
+        }
+        case 0x38: { // SC
+            if (s_cpu.ll_bit) {
+                mem_write32((uint32_t)s_cpu.gpr[rs] + (int32_t)imm, (uint32_t)s_cpu.gpr[rt]);
+                s_cpu.gpr[rt] = 1;
+            } else {
+                s_cpu.gpr[rt] = 0;
+            }
+            s_cpu.ll_bit = false;
             break;
         }
         case 0x39: { // SWC1
@@ -462,7 +765,6 @@ static void step_vr4300() {
     s_cpu.gpr[0] = 0;
 
     if (take_branch) {
-        // Execute delay slot instruction at pc + 4 before jumping (guard against recursive delay slots)
         if (!s_cpu.in_delay_slot) {
             s_cpu.in_delay_slot = true;
             s_cpu.pc = pc + 4u;
@@ -476,9 +778,21 @@ static void step_vr4300() {
         static bool s_logged_bad_pc = false;
         if (!s_logged_bad_pc) {
             s_logged_bad_pc = true;
-            LOGE("BAD_PC jump! prev_pc=0x%08X instr=0x%08X -> next_pc=0x%08X ra=0x%08X t9=0x%08X v0=0x%08X a0=0x%08X",
+            uint32_t s1 = (uint32_t)s_cpu.gpr[17];
+            uint32_t s2 = (uint32_t)s_cpu.gpr[18];
+            LOGE("BAD_PC jump! prev_pc=0x%08X instr=0x%08X -> next_pc=0x%08X ra=0x%08X t9=0x%08X v0=0x%08X a0=0x%08X s1=0x%08X s2=0x%08X",
                  pc, instr, next_pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[25],
-                 (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[4]);
+                 (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[4], s1, s2);
+            if (s1 >= 0x80000000u && s1 < 0x807FFFE0u) {
+                LOGE("  *s1 words: [0]=0x%08X [4]=0x%08X [8]=0x%08X [C]=0x%08X [10]=0x%08X [14]=0x%08X",
+                     mem_read32(s1), mem_read32(s1+4), mem_read32(s1+8),
+                     mem_read32(s1+12), mem_read32(s1+16), mem_read32(s1+20));
+            }
+            if (s2 >= 0x80000000u && s2 < 0x807FFFB0u) {
+                LOGE("  *s2 words: [0]=0x%08X [4]=0x%08X [8]=0x%08X [20]=0x%08X [38]=0x%08X [48]=0x%08X",
+                     mem_read32(s2), mem_read32(s2+4), mem_read32(s2+8),
+                     mem_read32(s2+0x20), mem_read32(s2+0x38), mem_read32(s2+0x48));
+            }
         }
     }
     s_cpu.pc = next_pc;
@@ -497,17 +811,16 @@ static void step_vr4300() {
 
     uint32_t sr = s_cpu.cp0[12];
     uint32_t cause = s_cpu.cp0[13];
-    // IE (bit 0) == 1, EXL (bit 1) == 0, ERL (bit 2) == 0, and (Cause.IP & SR.IM) != 0
     if (!s_cpu.in_delay_slot && (sr & 0x00000007u) == 0x00000001u && ((cause & sr & 0x0000FF00u) != 0u)) {
         static uint32_t s_irq_logs = 0;
         if (s_irq_logs++ < 15) {
             LOGI("VR4300 IRQ -> 0x80000180 epc=0x%08X cause=0x%08X sr=0x%08X mi_intr=0x%02X mask=0x%02X",
                  s_cpu.pc, cause, sr, s_cpu.mi_intr, s_cpu.mi_intr_mask);
         }
-        s_cpu.cp0[14] = s_cpu.pc;                      // EPC = next instruction to execute
-        s_cpu.cp0[12] |= 0x00000002u;                  // Set EXL
-        s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x7Cu);      // ExcCode = 0 (Interrupt)
-        s_cpu.pc = 0x80000180u;                        // General exception vector
+        s_cpu.cp0[14] = s_cpu.pc;
+        s_cpu.cp0[12] |= 0x00000002u;
+        s_cpu.cp0[13] = (s_cpu.cp0[13] & ~0x7Cu);
+        s_cpu.pc = 0x80000180u;
     }
 }
 
@@ -530,8 +843,6 @@ extern "C" void N64Core_BootAndRun(void) {
     std::memcpy(title, hdr + 0x20, 20);
     LOGI("Booting N64 Title='%.20s' EntryPC=0x%08X", title, entry_pc);
 
-    // IPL3 load: CIC-6103 (0x80100400) and CIC-6106 (0x80200400) add an offset to EntryPC,
-    // while ROM 0x1000 always loads into RDRAM starting at 0x00000400.
     uint32_t load_off = 0x00000400u;
     uint32_t copy_len = ((entry_pc & RDRAM_MASK) > 0x00000400u)
         ? (((entry_pc & RDRAM_MASK) - 0x00000400u) + 0x00100000u)
@@ -551,8 +862,6 @@ extern "C" void N64Core_BootAndRun(void) {
     wr_be32(gN64_RDRAM + 0x0318u, 0x00800000u); // osMemSize = 8 MB RDRAM
     wr_be32(gN64_RDRAM + 0x031Cu, 0u);          // osAppNMIBuffer
 
-    // CIC-6103 (0x80100400) and CIC-6106 (0x80200400) add 0x100000 / 0x200000 to header EntryPC;
-    // ROM 0x1000 loads at RDRAM 0x00000400, so execution begins at 0x80000400.
     uint32_t boot_pc = entry_pc;
     if (boot_pc == 0x80100400u || boot_pc == 0x80200400u) {
         boot_pc = 0x80000400u;
@@ -560,8 +869,9 @@ extern "C" void N64Core_BootAndRun(void) {
 
     std::memset(&s_cpu, 0, sizeof(s_cpu));
     s_cpu.pc = boot_pc;
-    s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL; // $sp at top of 8 MB RDRAM
-    s_cpu.cp0[12] = 0x34000000u;           // SR: FR + CU0 + CU1
+    s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL;
+    s_cpu.cp0[12] = 0x34000000u; // SR: FR + CU0 + CU1
+    s_cpu.sp_status = 0x00000001u;
 
     if (gN64_RDRAM && (uint64_t)g_active_fb_offset + (320u * 240u * 2u) <= 0x00800000u) {
         uint16_t* fb16 = reinterpret_cast<uint16_t*>(gN64_RDRAM + g_active_fb_offset);
@@ -599,7 +909,7 @@ extern "C" void N64Core_BootAndRun(void) {
             s_cpu.mi_intr |= 0x08u; // MI_INTR_VI (VBlank)
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x08u;
             N64_TriggerVirtualVBlankInterrupt();
-            usleep(16000); // ~60 Hz VBlank pacing
+            usleep(16000);
         }
     }
 }
