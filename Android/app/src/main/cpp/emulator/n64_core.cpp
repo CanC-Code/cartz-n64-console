@@ -67,21 +67,53 @@ struct VR4300State {
     bool ll_bit = false;
     uint32_t cp0[32]{};
 
-    // PI DMA registers
+    // Master cycle counter (93.75 MHz VR4300 domain; CP0 Count = master_cycles >> 1)
+    uint64_t master_cycles = 0;
+
+    // PI DMA registers & timing
     uint32_t pi_dram_addr = 0;
     uint32_t pi_cart_addr = 0;
+    bool     pi_busy      = false;
+    uint64_t pi_done_cyc  = 0;
 
-    // SI PIF DMA registers & local 64-byte PIF RAM
+    // SI PIF DMA registers, local 64-byte PIF RAM & timing
     uint32_t si_dram_addr = 0;
     uint8_t  pif_ram[64]{};
+    bool     si_busy      = false;
+    uint64_t si_done_cyc  = 0;
 
-    // SP DMEM (0x0000..0x0FFF) & IMEM (0x1000..0x1FFF) + status
+    // AI Audio Interface FIFO & sample clock
+    uint32_t ai_dram_addr[2]{};
+    uint32_t ai_len[2]{};
+    int      ai_fifo_count = 0;
+    uint32_t ai_control    = 0;
+    uint32_t ai_dacrate    = 0x089Fu;
+    uint32_t ai_bitrate    = 0x0Fu;
+    uint64_t ai_done_cyc   = 0;
+
+    // SP DMEM (0x0000..0x0FFF) & IMEM (0x1000..0x1FFF) + status & task deadline
     uint8_t  sp_mem[0x2000]{};
-    uint32_t sp_status = 0x00000001u; // SP_STATUS_HALT
+    uint32_t sp_status    = 0x00000001u; // SP_STATUS_HALT
+    uint32_t sp_mem_addr  = 0;
+    uint32_t sp_dram_addr = 0;
+    uint64_t sp_done_cyc  = 0;
 
-    // VI & MI registers
+    // VI & MI registers (NTSC 60Hz: 262.5 lines/field, ~5952 CPU cycles/line)
+    uint32_t vi_ctrl      = 0;
     uint32_t vi_origin    = 0x00100000u;
     uint32_t vi_width     = 320u;
+    uint32_t vi_v_intr    = 2u;
+    uint32_t vi_current   = 0u;
+    uint32_t vi_v_sync    = 0x20Du;
+    uint32_t vi_h_sync    = 0xC15u;
+    uint32_t vi_leap      = 0x0C150C15u;
+    uint32_t vi_h_video   = 0x002501FFu;
+    uint32_t vi_v_video   = 0x000E0204u;
+    uint32_t vi_v_burst   = 0x000E0204u;
+    uint32_t vi_x_scale   = 0x200u;
+    uint32_t vi_y_scale   = 0x400u;
+    uint64_t next_vi_line_cyc = 5952ULL;
+
     uint32_t mi_intr      = 0;
     uint32_t mi_intr_mask = 0;
     uint32_t fcr31        = 0;
@@ -171,16 +203,36 @@ static uint32_t mem_read32(uint32_t vaddr) {
         if (paddr == 0x04040010u) return s_cpu.sp_status; // SP_STATUS_REG
         if (paddr == 0x04040014u) return 0; // SP_DMA_FULL
         if (paddr == 0x04040018u) return 0; // SP_DMA_BUSY
+        if (paddr == 0x04300004u) return 0x02020102u; // MI_VERSION_REG
         if (paddr == 0x04300008u) { // MI_INTR_REG
             uint32_t reg_intr = gN64_Reg_Base ? gN64_Reg_Base[0x00300008 / 4] : 0u;
             return s_cpu.mi_intr | reg_intr;
         }
         if (paddr == 0x0430000Cu) return s_cpu.mi_intr_mask; // MI_INTR_MASK_REG
+        if (paddr == 0x04400000u) return s_cpu.vi_ctrl;
         if (paddr == 0x04400004u) return s_cpu.vi_origin;
         if (paddr == 0x04400008u) return s_cpu.vi_width;
-        if (paddr == 0x04400010u) return ((s_cpu.cp0[9] >> 10) % 262u) & ~1u; // VI_CURRENT scanline
-        if (paddr == 0x04600010u) return 0; // PI_STATUS idle
-        if (paddr == 0x04800018u) return (s_cpu.mi_intr & 0x02u) ? 0x1000u : 0u; // SI_STATUS_REG
+        if (paddr == 0x0440000Cu) return s_cpu.vi_v_intr;
+        if (paddr == 0x04400010u) return s_cpu.vi_current;
+        if (paddr == 0x04500004u) return (s_cpu.ai_fifo_count > 0) ? s_cpu.ai_len[0] : 0u; // AI_LEN_REG
+        if (paddr == 0x0450000Cu) { // AI_STATUS_REG
+            uint32_t st = 0;
+            if (s_cpu.ai_fifo_count > 0) st |= 0x40000000u; // DMA_BUSY
+            if (s_cpu.ai_fifo_count > 1) st |= 0x80000000u; // DMA_FULL
+            return st;
+        }
+        if (paddr == 0x04600010u) { // PI_STATUS_REG
+            uint32_t st = 0;
+            if (s_cpu.pi_busy) st |= 0x01u;
+            if (s_cpu.mi_intr & 0x10u) st |= 0x08u;
+            return st;
+        }
+        if (paddr == 0x04800018u) { // SI_STATUS_REG
+            uint32_t st = 0;
+            if (s_cpu.si_busy) st |= 0x01u;
+            if (s_cpu.mi_intr & 0x02u) st |= 0x1000u;
+            return st;
+        }
         return 0;
     }
     if (paddr >= 0x1FC007C0u && paddr < 0x1FC00800u) {
@@ -241,6 +293,7 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         LOGI("VI_ORIGIN write val=0x%08X -> fb_offset=0x%06X pc=0x%08X ra=0x%08X", val, g_active_fb_offset, s_cpu.pc, (uint32_t)s_cpu.gpr[31]);
         return;
     }
+    if (paddr == 0x04400000u) { s_cpu.vi_ctrl    = val; return; }
     if (paddr == 0x04400008u) { // VI_WIDTH
         if (val >= 160 && val <= 640) {
             s_cpu.vi_width = val;
@@ -249,11 +302,52 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         }
         return;
     }
+    if (paddr == 0x0440000Cu) { s_cpu.vi_v_intr  = val; return; }
     if (paddr == 0x04400010u) { // VI_CURRENT write clears VI interrupt
         s_cpu.mi_intr &= ~0x08u;
         if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x08u;
         return;
     }
+    if (paddr == 0x04400014u) { s_cpu.vi_v_sync  = val; return; }
+    if (paddr == 0x04400018u) { s_cpu.vi_h_sync  = val; return; }
+    if (paddr == 0x0440001Cu) { s_cpu.vi_leap    = val; return; }
+    if (paddr == 0x04400020u) { s_cpu.vi_h_video = val; return; }
+    if (paddr == 0x04400024u) { s_cpu.vi_v_video = val; return; }
+    if (paddr == 0x04400028u) { s_cpu.vi_v_burst = val; return; }
+    if (paddr == 0x0440002Cu) { s_cpu.vi_x_scale = val; return; }
+    if (paddr == 0x04400030u) { s_cpu.vi_y_scale = val; return; }
+    if (paddr == 0x04400034u) { return; }
+
+    if (paddr == 0x04500000u) { // AI_DRAM_ADDR
+        if (s_cpu.ai_fifo_count < 2) {
+            s_cpu.ai_dram_addr[s_cpu.ai_fifo_count] = val & RDRAM_MASK;
+        }
+        return;
+    }
+    if (paddr == 0x04500004u) { // AI_LEN_REG -> push audio DMA buffer
+        uint32_t len = val & 0x0003FFF8u;
+        if (len > 0 && s_cpu.ai_fifo_count < 2) {
+            s_cpu.ai_len[s_cpu.ai_fifo_count] = len;
+            if (s_cpu.ai_fifo_count == 0) {
+                uint32_t samples = len / 4u;
+                uint32_t rate_div = (s_cpu.ai_dacrate + 1u) * 2u; // CPU cycles per sample
+                s_cpu.ai_done_cyc = s_cpu.master_cycles + (uint64_t)samples * (uint64_t)rate_div;
+                s_cpu.mi_intr |= 0x04u; // AI FIFO pop/start interrupt
+                if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x04u;
+            }
+            s_cpu.ai_fifo_count++;
+        }
+        return;
+    }
+    if (paddr == 0x04500008u) { s_cpu.ai_control = val; return; }
+    if (paddr == 0x0450000Cu) { // AI_STATUS_REG clears AI interrupt
+        s_cpu.mi_intr &= ~0x04u;
+        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x04u;
+        return;
+    }
+    if (paddr == 0x04500010u) { s_cpu.ai_dacrate = val & 0x3FFFu; return; }
+    if (paddr == 0x04500014u) { s_cpu.ai_bitrate = val & 0x0Fu; return; }
+
     if (paddr == 0x04600000u) { // PI_DRAM_ADDR
         s_cpu.pi_dram_addr = val & RDRAM_MASK;
         return;
@@ -262,7 +356,7 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         s_cpu.pi_cart_addr = val;
         return;
     }
-    if (paddr == 0x0460000Cu) { // PI_WR_LEN_REG -> trigger Cartridge -> RDRAM DMA
+    if (paddr == 0x0460000Cu) { // PI_WR_LEN_REG -> schedule cycle-accurate Cartridge -> RDRAM DMA
         uint32_t len = (val & 0x00FFFFFFu) + 1u;
         uint32_t cart_off = (s_cpu.pi_cart_addr >= 0x10000000u)
             ? (s_cpu.pi_cart_addr - 0x10000000u)
@@ -275,11 +369,12 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         if ((uint64_t)s_cpu.pi_dram_addr + len <= 0x00800000u) {
             ResourceMgr_HandleDma(gN64_RDRAM + s_cpu.pi_dram_addr, cart_off, len);
         }
-        s_cpu.mi_intr |= 0x10u; // MI_INTR_PI
-        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x10u;
+        s_cpu.pi_busy = true;
+        s_cpu.pi_done_cyc = s_cpu.master_cycles + (uint64_t)len * 14ULL + 120ULL;
         return;
     }
     if (paddr == 0x04600010u) { // PI_STATUS_REG (bit 1 clears PI interrupt)
+        if (val & 0x01u) s_cpu.pi_busy = false;
         if (val & 0x02u) {
             s_cpu.mi_intr &= ~0x10u;
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x10u;
@@ -288,6 +383,24 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
     }
     if (paddr >= 0x04000000u && paddr < 0x04002000u) {
         wr_be32(&s_cpu.sp_mem[paddr - 0x04000000u], val);
+        return;
+    }
+    if (paddr == 0x04040000u) { s_cpu.sp_mem_addr  = val & 0x1FFFu; return; }
+    if (paddr == 0x04040004u) { s_cpu.sp_dram_addr = val & RDRAM_MASK; return; }
+    if (paddr == 0x04040008u) { // SP_RD_LEN_REG (RDRAM -> SP DMEM/IMEM)
+        uint32_t len = (val & 0x0FFFu) + 1u;
+        uint32_t dst = s_cpu.sp_mem_addr & 0x1FFFu;
+        if (dst + len <= 0x2000u && (uint64_t)s_cpu.sp_dram_addr + len <= 0x00800000u) {
+            std::memcpy(&s_cpu.sp_mem[dst], gN64_RDRAM + s_cpu.sp_dram_addr, len);
+        }
+        return;
+    }
+    if (paddr == 0x0404000Cu) { // SP_WR_LEN_REG (SP DMEM/IMEM -> RDRAM)
+        uint32_t len = (val & 0x0FFFu) + 1u;
+        uint32_t src_off = s_cpu.sp_mem_addr & 0x1FFFu;
+        if (src_off + len <= 0x2000u && (uint64_t)s_cpu.sp_dram_addr + len <= 0x00800000u) {
+            std::memcpy(gN64_RDRAM + s_cpu.sp_dram_addr, &s_cpu.sp_mem[src_off], len);
+        }
         return;
     }
     if (paddr == 0x04040010u) { // SP_STATUS_REG
@@ -302,44 +415,41 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
             s_cpu.mi_intr |= 0x01u;
             if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x01u;
         }
-        // When RSP task starts (clear halt), complete immediately and raise SP + DP interrupts
+        if (val & 0x20u) s_cpu.sp_status &= ~0x20u; // clear SINGLE_STEP
+        if (val & 0x40u) s_cpu.sp_status |=  0x20u; // set SINGLE_STEP
+        if (val & 0x80u) s_cpu.sp_status &= ~0x40u; // clear INTR_ON_BREAK
+        if (val & 0x100u) s_cpu.sp_status |= 0x40u; // set INTR_ON_BREAK
+        if (val & 0x200u) s_cpu.sp_status &= ~0x80u;
+        if (val & 0x400u) s_cpu.sp_status |=  0x80u;
+        // When RSP task starts (clear halt), schedule task completion in RCP cycles
         if ((val & 0x01u) && !(val & 0x02u)) {
-            s_cpu.sp_status |= 0x03u; // HALT | BROKE
-            s_cpu.mi_intr |= 0x21u;   // MI_INTR_SP | MI_INTR_DP
-            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x21u;
+            uint32_t task_type = be32(&s_cpu.sp_mem[0x0FC0u]);
+            LOGI("RSP TASK START type=%u pc=0x%08X", task_type, s_cpu.pc);
+            s_cpu.sp_done_cyc = s_cpu.master_cycles + 4500ULL;
         }
-        return;
-    }
-    if (paddr == 0x0410000Cu) { // DPC_STATUS_REG
-        s_cpu.mi_intr &= ~0x20u;
-        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x20u;
-        return;
-    }
-    if (paddr == 0x0450000Cu) { // AI_STATUS_REG clears AI interrupt
-        s_cpu.mi_intr &= ~0x04u;
-        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] &= ~0x04u;
         return;
     }
     if (paddr == 0x04800000u) { // SI_DRAM_ADDR
         s_cpu.si_dram_addr = val & RDRAM_MASK;
         return;
     }
-    if (paddr == 0x04800004u) { // SI_PIF_ADDR_RD64B (PIF RAM -> RDRAM)
-        process_pif_joybus();
+    if (paddr == 0x04800004u) { // SI_PIF_ADDR_RD64B (PIF RAM -> RDRAM; do NOT re-run Joybus!)
         if ((uint64_t)s_cpu.si_dram_addr + 64u <= 0x00800000u) {
             std::memcpy(gN64_RDRAM + s_cpu.si_dram_addr, s_cpu.pif_ram, 64);
         }
-        s_cpu.mi_intr |= 0x02u; // MI_INTR_SI
-        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x02u;
+        s_cpu.si_busy = true;
+        s_cpu.si_done_cyc = s_cpu.master_cycles + 2700ULL;
         return;
     }
-    if (paddr == 0x04800010u) { // SI_PIF_ADDR_WR64B (RDRAM -> PIF RAM)
+    if (paddr == 0x04800010u) { // SI_PIF_ADDR_WR64B (RDRAM -> PIF RAM -> execute Joybus)
         if ((uint64_t)s_cpu.si_dram_addr + 64u <= 0x00800000u) {
             std::memcpy(s_cpu.pif_ram, gN64_RDRAM + s_cpu.si_dram_addr, 64);
         }
-        process_pif_joybus();
-        s_cpu.mi_intr |= 0x02u; // MI_INTR_SI
-        if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x02u;
+        if (s_cpu.pif_ram[63] & 0x01u) {
+            process_pif_joybus();
+        }
+        s_cpu.si_busy = true;
+        s_cpu.si_done_cyc = s_cpu.master_cycles + 2700ULL;
         return;
     }
     if (paddr == 0x04800018u) { // SI_STATUS_REG clears SI interrupt
@@ -407,7 +517,10 @@ static void step_vr4300() {
     uint32_t br_target = (uint32_t)((int32_t)(pc + 4u) + ((int32_t)imm << 2));
 
     s_cpu.gpr[0] = 0;
-    s_cpu.cp0[9]++; // CP0 Count
+    s_cpu.master_cycles++;
+    if ((s_cpu.master_cycles & 1ULL) == 0ULL) {
+        s_cpu.cp0[9]++; // CP0 Count = 46.875 MHz (half of 93.75 MHz CPU clock)
+    }
 
     switch (op) {
         case 0x00: // SPECIAL
@@ -958,34 +1071,79 @@ extern "C" void N64Core_BootAndRun(void) {
     }
 
     s_running.store(true);
-    uint64_t cycles = 0;
     uint32_t log_tick = 0;
+    constexpr uint64_t CPU_CYCLES_PER_VI_LINE = 5952ULL; // 93.75 MHz / (59.94 Hz * 262.5 lines)
+    s_cpu.next_vi_line_cyc = CPU_CYCLES_PER_VI_LINE;
+
     while (s_running.load()) {
-        for (int i = 0; i < 50000; ++i) {
+        // Step up to next hardware event boundary (max 2048 cycles per slice)
+        uint64_t next_evt = s_cpu.next_vi_line_cyc;
+        if (s_cpu.pi_busy && s_cpu.pi_done_cyc < next_evt) next_evt = s_cpu.pi_done_cyc;
+        if (s_cpu.si_busy && s_cpu.si_done_cyc < next_evt) next_evt = s_cpu.si_done_cyc;
+        if (s_cpu.sp_done_cyc != 0 && s_cpu.sp_done_cyc < next_evt) next_evt = s_cpu.sp_done_cyc;
+        if (s_cpu.ai_fifo_count > 0 && s_cpu.ai_done_cyc < next_evt) next_evt = s_cpu.ai_done_cyc;
+
+        uint64_t target = s_cpu.master_cycles + 2048ULL;
+        if (next_evt < target) target = next_evt;
+        while (s_cpu.master_cycles < target && s_running.load()) {
             step_vr4300();
         }
-        cycles += 50000;
-        if ((log_tick % 120) == 1) {
-            uint32_t nz_280 = 0, nz_420 = 0;
-            for (uint32_t off = 0; off < 0x400u; off += 4u) {
-                if (be32(gN64_RDRAM + 0x000280u + off) != 0u) nz_280++;
-                if (be32(gN64_RDRAM + 0x420000u + off) != 0u) nz_420++;
+
+        // 1. PI DMA completion
+        if (s_cpu.pi_busy && s_cpu.master_cycles >= s_cpu.pi_done_cyc) {
+            s_cpu.pi_busy = false;
+            s_cpu.mi_intr |= 0x10u; // MI_INTR_PI
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x10u;
+        }
+
+        // 2. SI Joybus DMA completion
+        if (s_cpu.si_busy && s_cpu.master_cycles >= s_cpu.si_done_cyc) {
+            s_cpu.si_busy = false;
+            s_cpu.mi_intr |= 0x02u; // MI_INTR_SI
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x02u;
+        }
+
+        // 3. RSP/RDP task completion
+        if (s_cpu.sp_done_cyc != 0 && s_cpu.master_cycles >= s_cpu.sp_done_cyc) {
+            s_cpu.sp_done_cyc = 0;
+            s_cpu.sp_status |= 0x03u; // HALT | BROKE
+            if (s_cpu.sp_status & 0x40u) { // INTR_ON_BREAK
+                s_cpu.mi_intr |= 0x01u; // MI_INTR_SP
+                if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x01u;
             }
-            LOGI("FB_PROBE cycles=%llu w@0280=0x%08X (nz1K=%u) w@420000=0x%08X (nz1K=%u)",
-                 (unsigned long long)cycles,
-                 be32(gN64_RDRAM + 0x000280u), nz_280,
-                 be32(gN64_RDRAM + 0x420000u), nz_420);
+            s_cpu.mi_intr |= 0x20u; // MI_INTR_DP
+            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x20u;
         }
-        if ((log_tick++ % 120) == 0) {
-            LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
-                 (unsigned long long)cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
-                 s_cpu.cp0[9], s_cpu.cp0[11], s_cpu.mi_intr, s_cpu.mi_intr_mask, g_active_fb_offset);
+
+        // 4. AI Audio FIFO drain
+        if (s_cpu.ai_fifo_count > 0 && s_cpu.master_cycles >= s_cpu.ai_done_cyc) {
+            s_cpu.ai_fifo_count--;
+            if (s_cpu.ai_fifo_count > 0) {
+                s_cpu.ai_dram_addr[0] = s_cpu.ai_dram_addr[1];
+                s_cpu.ai_len[0] = s_cpu.ai_len[1];
+                uint32_t samples = s_cpu.ai_len[0] / 4u;
+                uint32_t rate_div = (s_cpu.ai_dacrate + 1u) * 2u;
+                s_cpu.ai_done_cyc = s_cpu.master_cycles + (uint64_t)samples * (uint64_t)rate_div;
+                s_cpu.mi_intr |= 0x04u; // MI_INTR_AI
+                if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x04u;
+            }
         }
-        if ((cycles % 250000ULL) == 0) {
-            s_cpu.mi_intr |= 0x08u; // MI_INTR_VI (VBlank)
-            if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x08u;
-            N64_TriggerVirtualVBlankInterrupt();
-            usleep(16000);
+
+        // 5. VI Scanline & Vertical Retrace (VI_CURRENT == VI_V_INTR)
+        if (s_cpu.master_cycles >= s_cpu.next_vi_line_cyc) {
+            s_cpu.next_vi_line_cyc += CPU_CYCLES_PER_VI_LINE;
+            s_cpu.vi_current = (s_cpu.vi_current + 2u) % 526u;
+            if ((s_cpu.vi_current & 0x3FEu) == (s_cpu.vi_v_intr & 0x3FEu)) {
+                s_cpu.mi_intr |= 0x08u; // MI_INTR_VI
+                if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x08u;
+                N64_TriggerVirtualVBlankInterrupt();
+                if ((log_tick++ % 60) == 0) {
+                    LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
+                         (unsigned long long)s_cpu.master_cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
+                         s_cpu.cp0[9], s_cpu.cp0[11], s_cpu.mi_intr, s_cpu.mi_intr_mask, g_active_fb_offset);
+                }
+                usleep(4000);
+            }
         }
     }
 }
