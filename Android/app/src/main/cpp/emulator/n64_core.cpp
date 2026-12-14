@@ -949,6 +949,21 @@ static void step_vr4300() {
                  (uint32_t)s_cpu.gpr[31], s_cpu.cp0[9]);
         }
     }
+    if (pc == 0x84001000u || pc == 0xA4001000u) {
+        static uint32_t s_imem_logs = 0;
+        if (s_imem_logs++ < 4) {
+            LOGE("IMEM_ENTRY pc=0x%08X ra=0x%08X a0=0x%08X a1=0x%08X a2=0x%08X a3=0x%08X",
+                 pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[4],
+                 (uint32_t)s_cpu.gpr[5], (uint32_t)s_cpu.gpr[6], (uint32_t)s_cpu.gpr[7]);
+            for (uint32_t off = 0; off < 0x50u; off += 16u) {
+                LOGE("  IMEM+%02X: %08X %08X %08X %08X", off,
+                     be32(&s_cpu.sp_mem[0x1000u + off]),
+                     be32(&s_cpu.sp_mem[0x1004u + off]),
+                     be32(&s_cpu.sp_mem[0x1008u + off]),
+                     be32(&s_cpu.sp_mem[0x100Cu + off]));
+            }
+        }
+    }
     if (pc == 0x800D3788u) {
         static uint32_t s_brk_logs = 0;
         if (s_brk_logs++ < 10) {
