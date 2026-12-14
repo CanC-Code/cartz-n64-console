@@ -787,6 +787,14 @@ static void step_vr4300() {
         next_pc = branch_target;
     }
 
+    if (pc == 0x800D3788u) {
+        static uint32_t s_brk_logs = 0;
+        if (s_brk_logs++ < 10) {
+            LOGI("BRK at 0x%08X t4(div)=0x%08X t5=0x%08X mi=0x%02X/%02X cnt=0x%08X",
+                 pc, (uint32_t)s_cpu.gpr[12], (uint32_t)s_cpu.gpr[13],
+                 s_cpu.mi_intr, s_cpu.mi_mask, s_cpu.cp0[9]);
+        }
+    }
     if (pc == 0x80065A2C) {
         static uint32_t s_a2c_logs = 0;
         if (s_a2c_logs++ < 10) {
