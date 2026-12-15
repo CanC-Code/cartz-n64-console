@@ -31,18 +31,20 @@ public class NativeGameActivity extends Activity {
 
     private GLRenderer mRenderer;
     private TextView mCartBadge;
-    private Button mInsertPlayBtn;
+    private TextView mDrawerStatus;
+    private LinearLayout mDrawerPanel;
     private Button mCamToggleBtn;
+    private boolean mDrawerOpen = false;
     private boolean mHasSelectedRom = false;
 
     static {
         System.loadLibrary("cartzconsole");
     }
 
-    private GradientDrawable makePillBg(int fillColor, int strokeColor) {
+    private GradientDrawable makePillBg(int fillColor, int strokeColor, float radius) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(fillColor);
-        gd.setCornerRadius(28f);
+        gd.setCornerRadius(radius);
         gd.setStroke(2, strokeColor);
         return gd;
     }
@@ -52,17 +54,13 @@ public class NativeGameActivity extends Activity {
         try (FileInputStream fis = new FileInputStream(f)) {
             byte[] hdr = new byte[0x40];
             if (fis.read(hdr) < 0x40) return null;
-            byte[] b0 = new byte[4];
-            System.arraycopy(hdr, 0, b0, 0, 4);
-            // Byte-swap if .v64 (0x37804012)
-            if ((b0[0] & 0xFF) == 0x37 && (b0[1] & 0xFF) == 0x80) {
+            if ((hdr[0] & 0xFF) == 0x37 && (hdr[1] & 0xFF) == 0x80) {
                 for (int i = 0; i < hdr.length - 1; i += 2) {
                     byte tmp = hdr[i];
                     hdr[i] = hdr[i + 1];
                     hdr[i + 1] = tmp;
                 }
-            } else if ((b0[0] & 0xFF) == 0x40 && (b0[1] & 0xFF) == 0x12) {
-                // Word-swap if little-endian .n64
+            } else if ((hdr[0] & 0xFF) == 0x40 && (hdr[1] & 0xFF) == 0x12) {
                 for (int i = 0; i < hdr.length - 3; i += 4) {
                     for (int j = 0; j < 2; j++) {
                         byte tmp = hdr[i + j];
@@ -77,23 +75,80 @@ public class NativeGameActivity extends Activity {
         return f.getName();
     }
 
-    private void refreshInstalledRomState() {
+    private void setDrawerOpen(boolean open) {
+        mDrawerOpen = open;
+        if (mDrawerPanel != null) {
+            mDrawerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void mountAndInsertCurrentRom(boolean focusTv) {
+        File rom = RomPickerActivity.findInstalledRom(getFilesDir());
+        if (rom != null) {
+            boolean ok = NativeBridge.nativeMountCartz(rom.getAbsolutePath());
+            Log.i(TAG, "Mounted ROM: " + rom.getName() + " ok=" + ok);
+        }
+        if (mRenderer != null) {
+            if (focusTv) {
+                mRenderer.insertCartridgeAndFocusTv();
+            } else {
+                mRenderer.setFocusTv(false);
+            }
+            if (mCamToggleBtn != null) {
+                mCamToggleBtn.setText(mRenderer.isFocusTv() ? "3D Console Cam" : "TV Cam");
+            }
+        }
+    }
+
+    private void refreshInstalledRomState(boolean autoInsertOnNewRom) {
         File rom = RomPickerActivity.findInstalledRom(getFilesDir());
         if (rom != null) {
             mHasSelectedRom = true;
             String title = readRomTitleFromFile(rom);
-            int accent = title != null && title.toUpperCase(Locale.US).contains("DIDDY")
+            int accent = (title != null && title.toUpperCase(Locale.US).contains("DIDDY"))
                 ? 0xE63946 : 0x2A9D8F;
             if (mCartBadge != null) {
                 mCartBadge.setText("CART: " + title);
             }
-            if (mRenderer != null) {
-                mRenderer.setCartridgeMetadata(title, accent);
+            if (mDrawerStatus != null) {
+                mDrawerStatus.setText("Loaded: " + title + " (" + rom.getName() + ")");
             }
-            if (mInsertPlayBtn != null) {
-                mInsertPlayBtn.setText("Insert Cart & Focus TV");
+            if (mRenderer != null) {
+                mRenderer.setCartridgeMetadata(title, accent, true);
+            }
+            if (autoInsertOnNewRom) {
+                mountAndInsertCurrentRom(false);
+            }
+        } else {
+            mHasSelectedRom = false;
+            if (mCartBadge != null) {
+                mCartBadge.setText("CART: NONE SELECTED");
+            }
+            if (mDrawerStatus != null) {
+                mDrawerStatus.setText("No ROM loaded. Open menu to select a ROM.");
+            }
+            if (mRenderer != null) {
+                mRenderer.setCartridgeMetadata(null, 0xD93829, false);
             }
         }
+    }
+
+    private Button makeDrawerButton(String label, int bgColor, int borderColor, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13f);
+        b.setAllCaps(false);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(24, 18, 24, 18);
+        b.setBackground(makePillBg(bgColor, borderColor, 18f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.setMargins(0, 10, 0, 0);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(listener);
+        return b;
     }
 
     @Override
@@ -117,100 +172,119 @@ public class NativeGameActivity extends Activity {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
-        // Top HUD bar: Select ROM, Insert Cart & Focus TV, Console/TV camera toggle
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(24, 24, 24, 16);
-
-        mCartBadge = new TextView(this);
-        mCartBadge.setText("CART: NONE SELECTED");
-        mCartBadge.setTextColor(Color.WHITE);
-        mCartBadge.setTextSize(13f);
-        mCartBadge.setPadding(24, 12, 24, 12);
-        mCartBadge.setBackground(makePillBg(0xCC161B22, 0x66FFFFFF));
-        topBar.addView(mCartBadge);
-
-        Button selectRomBtn = new Button(this);
-        selectRomBtn.setText("Select ROM");
-        selectRomBtn.setTextColor(Color.WHITE);
-        selectRomBtn.setTextSize(13f);
-        selectRomBtn.setAllCaps(false);
-        selectRomBtn.setPadding(28, 12, 28, 12);
-        selectRomBtn.setBackground(makePillBg(0xCC1F6FEB, 0x8879C0FF));
-        LinearLayout.LayoutParams selLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        selLp.setMargins(14, 0, 0, 0);
-        selectRomBtn.setLayoutParams(selLp);
-        selectRomBtn.setOnClickListener(v -> {
-            Intent i = new Intent(this, RomPickerActivity.class);
-            i.putExtra(RomPickerActivity.EXTRA_FORCE_PICK, true);
-            startActivityForResult(i, REQ_SELECT_ROM);
-        });
-        topBar.addView(selectRomBtn);
-
-        mInsertPlayBtn = new Button(this);
-        mInsertPlayBtn.setText("Insert Cart & Focus TV");
-        mInsertPlayBtn.setTextColor(Color.WHITE);
-        mInsertPlayBtn.setTextSize(13f);
-        mInsertPlayBtn.setAllCaps(false);
-        mInsertPlayBtn.setPadding(28, 12, 28, 12);
-        mInsertPlayBtn.setBackground(makePillBg(0xCC2EA043, 0x887EE787));
-        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        playLp.setMargins(14, 0, 0, 0);
-        mInsertPlayBtn.setLayoutParams(playLp);
-        mInsertPlayBtn.setOnClickListener(v -> {
-            File rom = RomPickerActivity.findInstalledRom(getFilesDir());
-            if (rom != null) {
-                boolean ok = NativeBridge.nativeMountCartz(rom.getAbsolutePath());
-                Log.i(TAG, "Mounted ROM on insert: " + rom.getName() + " ok=" + ok);
-            }
-            if (mRenderer != null) {
-                mRenderer.insertCartridgeAndFocusTv();
-            }
-            if (mCamToggleBtn != null) {
-                mCamToggleBtn.setText("3D Console Cam");
-            }
-        });
-        topBar.addView(mInsertPlayBtn);
-
-        mCamToggleBtn = new Button(this);
-        mCamToggleBtn.setText("TV Cam");
-        mCamToggleBtn.setTextColor(Color.WHITE);
-        mCamToggleBtn.setTextSize(13f);
-        mCamToggleBtn.setAllCaps(false);
-        mCamToggleBtn.setPadding(24, 12, 24, 12);
-        mCamToggleBtn.setBackground(makePillBg(0xCC30363D, 0x668B949E));
-        LinearLayout.LayoutParams camLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        camLp.setMargins(14, 0, 0, 0);
-        mCamToggleBtn.setLayoutParams(camLp);
-        mCamToggleBtn.setOnClickListener(v -> {
-            if (mRenderer != null) {
-                boolean nextFocus = !mRenderer.isFocusTv();
-                mRenderer.setFocusTv(nextFocus);
-                mCamToggleBtn.setText(nextFocus ? "3D Console Cam" : "TV Cam");
-            }
-        });
-        topBar.addView(mCamToggleBtn);
-
-        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
-        );
-        topParams.gravity = Gravity.TOP | Gravity.START;
-        rootLayout.addView(topBar, topParams);
-
+        // Controller touch overlay behind top-left menu trigger/drawer
         TouchControllerView touchPad = new TouchControllerView(this);
         rootLayout.addView(touchPad, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
+        // Top-left hamburger icon + compact cartridge status pill
+        LinearLayout topLeftRow = new LinearLayout(this);
+        topLeftRow.setOrientation(LinearLayout.HORIZONTAL);
+        topLeftRow.setGravity(Gravity.CENTER_VERTICAL);
+        topLeftRow.setPadding(20, 20, 20, 12);
+
+        Button hamburgerBtn = new Button(this);
+        hamburgerBtn.setText("\u2630");
+        hamburgerBtn.setTextColor(Color.WHITE);
+        hamburgerBtn.setTextSize(18f);
+        hamburgerBtn.setPadding(24, 10, 24, 10);
+        hamburgerBtn.setBackground(makePillBg(0xDD161B22, 0x8879C0FF, 24f));
+        hamburgerBtn.setOnClickListener(v -> setDrawerOpen(!mDrawerOpen));
+        topLeftRow.addView(hamburgerBtn);
+
+        mCartBadge = new TextView(this);
+        mCartBadge.setText("CART: NONE SELECTED");
+        mCartBadge.setTextColor(Color.WHITE);
+        mCartBadge.setTextSize(12f);
+        mCartBadge.setPadding(22, 12, 22, 12);
+        mCartBadge.setBackground(makePillBg(0xCC161B22, 0x66FFFFFF, 24f));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        badgeLp.setMargins(12, 0, 0, 0);
+        mCartBadge.setLayoutParams(badgeLp);
+        topLeftRow.addView(mCartBadge);
+
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        topLp.gravity = Gravity.TOP | Gravity.START;
+        rootLayout.addView(topLeftRow, topLp);
+
+        // Slide-down menu drawer anchored under top-left hamburger icon
+        mDrawerPanel = new LinearLayout(this);
+        mDrawerPanel.setOrientation(LinearLayout.VERTICAL);
+        mDrawerPanel.setPadding(22, 20, 22, 22);
+        mDrawerPanel.setBackground(makePillBg(0xF011161D, 0x9979C0FF, 24f));
+        mDrawerPanel.setVisibility(View.GONE);
+
+        TextView drawerTitle = new TextView(this);
+        drawerTitle.setText("CartZ Console Menu");
+        drawerTitle.setTextColor(Color.WHITE);
+        drawerTitle.setTextSize(15f);
+        mDrawerPanel.addView(drawerTitle);
+
+        mDrawerStatus = new TextView(this);
+        mDrawerStatus.setText("No ROM loaded. Open menu to select a ROM.");
+        mDrawerStatus.setTextColor(0xFFB0C4DE);
+        mDrawerStatus.setTextSize(12f);
+        mDrawerStatus.setPadding(0, 6, 0, 8);
+        mDrawerPanel.addView(mDrawerStatus);
+
+        mDrawerPanel.addView(makeDrawerButton(
+            "Select ROM (.z64 / .n64 / .v64 / .cartz)",
+            0xCC1F6FEB, 0x8879C0FF,
+            v -> {
+                setDrawerOpen(false);
+                Intent i = new Intent(this, RomPickerActivity.class);
+                i.putExtra(RomPickerActivity.EXTRA_FORCE_PICK, true);
+                startActivityForResult(i, REQ_SELECT_ROM);
+            }
+        ));
+
+        mDrawerPanel.addView(makeDrawerButton(
+            "Insert Cartridge & Focus TV",
+            0xCC2EA043, 0x887EE787,
+            v -> {
+                setDrawerOpen(false);
+                mountAndInsertCurrentRom(true);
+            }
+        ));
+
+        mCamToggleBtn = makeDrawerButton(
+            "TV Cam",
+            0xCC30363D, 0x668B949E,
+            v -> {
+                setDrawerOpen(false);
+                if (mRenderer != null) {
+                    boolean nextFocus = !mRenderer.isFocusTv();
+                    mRenderer.setFocusTv(nextFocus);
+                    mCamToggleBtn.setText(nextFocus ? "3D Console Cam" : "TV Cam");
+                }
+            }
+        );
+        mDrawerPanel.addView(mCamToggleBtn);
+
+        mDrawerPanel.addView(makeDrawerButton(
+            "Eject Virtual Cartridge",
+            0xCC6E2C2C, 0x88F85149,
+            v -> {
+                setDrawerOpen(false);
+                RomPickerActivity.clearInstalledRoms(getFilesDir());
+                refreshInstalledRomState(false);
+            }
+        ));
+
+        FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(
+            520, FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        drawerLp.gravity = Gravity.TOP | Gravity.START;
+        drawerLp.setMargins(20, 88, 0, 0);
+        rootLayout.addView(mDrawerPanel, drawerLp);
+
         setContentView(rootLayout);
-        refreshInstalledRomState();
+        refreshInstalledRomState(false);
 
         final View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(
@@ -247,14 +321,14 @@ public class NativeGameActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        refreshInstalledRomState();
+        refreshInstalledRomState(false);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SELECT_ROM) {
-            refreshInstalledRomState();
+        if (requestCode == REQ_SELECT_ROM && resultCode == RESULT_OK) {
+            refreshInstalledRomState(true);
             if (mHasSelectedRom && mRenderer != null) {
                 mRenderer.setFocusTv(false);
             }

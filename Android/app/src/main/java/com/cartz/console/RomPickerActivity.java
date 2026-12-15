@@ -15,13 +15,24 @@ import java.io.InputStream;
 import java.util.Locale;
 
 /**
- * Picks a .cartz, .z64, .n64, or .v64 ROM, stores it in filesDir/auto_rom.<ext>,
- * and launches BkaService.
+ * Picks a .cartz, .z64, .n64, or .v64 ROM, copies it to filesDir/auto_rom.<ext>,
+ * and notifies NativeGameActivity.
  */
 public class RomPickerActivity extends Activity {
     private static final String TAG = "CartZ-RomPicker";
     private static final int REQ_PICK_ROM = 0xDB0B;
     public static final String EXTRA_FORCE_PICK = "com.cartz.console.EXTRA_FORCE_PICK";
+    public static final String EXTRA_EJECT_ROM = "com.cartz.console.EXTRA_EJECT_ROM";
+
+    static void clearInstalledRoms(File filesDir) {
+        for (String old : new String[]{"auto_rom.cartz", "auto_rom.z64", "auto_rom.n64", "auto_rom.v64"}) {
+            File f = new File(filesDir, old);
+            if (f.exists()) {
+                //noinspection ResultIgnored
+                f.delete();
+            }
+        }
+    }
 
     static File findInstalledRom(File filesDir) {
         String[] names = {"auto_rom.cartz", "auto_rom.z64", "auto_rom.n64", "auto_rom.v64"};
@@ -37,7 +48,15 @@ public class RomPickerActivity extends Activity {
         super.onCreate(savedInstanceState);
         Log.i(TAG, "picker onCreate");
 
-        boolean forcePick = getIntent() != null && getIntent().getBooleanExtra(EXTRA_FORCE_PICK, false);
+        Intent intent = getIntent();
+        if (intent != null && intent.getBooleanExtra(EXTRA_EJECT_ROM, false)) {
+            clearInstalledRoms(getFilesDir());
+            setResult(RESULT_OK);
+            finish();
+            return;
+        }
+
+        boolean forcePick = intent != null && intent.getBooleanExtra(EXTRA_FORCE_PICK, false);
         if (!forcePick && findInstalledRom(getFilesDir()) != null) {
             startBkaService();
             setResult(RESULT_OK);
@@ -45,17 +64,23 @@ public class RomPickerActivity extends Activity {
             return;
         }
 
-        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
-        pick.setType("*/*");
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
         try {
-            startActivityForResult(
-                Intent.createChooser(pick, "Select N64 ROM (.cartz, .z64, .n64, .v64)"),
-                REQ_PICK_ROM
-            );
+            startActivityForResult(pick, REQ_PICK_ROM);
         } catch (Exception e) {
-            Log.e(TAG, "startActivityForResult failed: " + e.getMessage());
-            finish();
+            Log.w(TAG, "ACTION_OPEN_DOCUMENT unavailable, falling back to ACTION_GET_CONTENT: " + e.getMessage());
+            Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+            fallback.addCategory(Intent.CATEGORY_OPENABLE);
+            fallback.setType("*/*");
+            try {
+                startActivityForResult(Intent.createChooser(fallback, "Select N64 ROM"), REQ_PICK_ROM);
+            } catch (Exception ex) {
+                Log.e(TAG, "startActivityForResult failed: " + ex.getMessage());
+                finish();
+            }
         }
     }
 
@@ -83,17 +108,20 @@ public class RomPickerActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_PICK_ROM) return;
 
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+        Uri uri = (data != null) ? data.getData() : null;
+        if (resultCode != RESULT_OK || uri == null) {
             setResult(RESULT_CANCELED);
             finish();
             return;
         }
 
-        Uri uri = data.getData();
+        try {
+            final int takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            getContentResolver().takePersistableUriPermission(uri, takeFlags);
+        } catch (Exception ignored) {}
+
         String ext = resolveExtension(uri);
-        for (String old : new String[]{"auto_rom.cartz", "auto_rom.z64", "auto_rom.n64", "auto_rom.v64"}) {
-            new File(getFilesDir(), old).delete();
-        }
+        clearInstalledRoms(getFilesDir());
 
         File outFile = new File(getFilesDir(), "auto_rom" + ext);
         try (InputStream in = getContentResolver().openInputStream(uri);
@@ -102,8 +130,10 @@ public class RomPickerActivity extends Activity {
             byte[] buf = new byte[65536];
             int n; long total = 0;
             while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); total += n; }
+            out.flush();
             Log.i(TAG, "copied " + total + " bytes to " + outFile.getName());
             if (total < 1024) {
+                //noinspection ResultIgnored
                 outFile.delete();
                 finish();
                 return;

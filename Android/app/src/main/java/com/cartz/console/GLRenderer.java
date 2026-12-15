@@ -25,7 +25,7 @@ import javax.microedition.khronos.opengles.GL10;
 
 /**
  * 3D Console Lounge & CRT Television Renderer.
- * Renders an optional assets/models/n64_console.glb mesh alongside a 3D N64 console,
+ * Renders an optional assets/models/n64_console.glb mesh alongside a detailed 3D N64 console,
  * virtual cartridge insertion animation, and CRT TV screen displaying the live N64 texture.
  */
 public class GLRenderer implements GLSurfaceView.Renderer {
@@ -43,6 +43,7 @@ public class GLRenderer implements GLSurfaceView.Renderer {
     // Camera & scene animation state
     private volatile boolean mFocusTv = false;
     private volatile boolean mCartInserted = false;
+    private volatile boolean mHasCartridge = false;
     private volatile float mCartInsertAnim = 0.0f; // 0 = hovering above slot, 1 = seated in slot
     private volatile String mLoadedGameTitle = "NO CART INSERTED";
     private volatile int mCartAccentRgb = 0xD93829;
@@ -118,24 +119,17 @@ public class GLRenderer implements GLSurfaceView.Renderer {
         "  }\n" +
         "}\n";
 
-    // Unit cube [-0.5..0.5] per face (6 faces * 6 verts)
     private static final float[] CUBE_VERTS = {
-        // Front (+Z)
         -0.5f,-0.5f, 0.5f,  0.5f,-0.5f, 0.5f,  0.5f, 0.5f, 0.5f,
         -0.5f,-0.5f, 0.5f,  0.5f, 0.5f, 0.5f, -0.5f, 0.5f, 0.5f,
-        // Back (-Z)
          0.5f,-0.5f,-0.5f, -0.5f,-0.5f,-0.5f, -0.5f, 0.5f,-0.5f,
          0.5f,-0.5f,-0.5f, -0.5f, 0.5f,-0.5f,  0.5f, 0.5f,-0.5f,
-        // Left (-X)
         -0.5f,-0.5f,-0.5f, -0.5f,-0.5f, 0.5f, -0.5f, 0.5f, 0.5f,
         -0.5f,-0.5f,-0.5f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f,-0.5f,
-        // Right (+X)
          0.5f,-0.5f, 0.5f,  0.5f,-0.5f,-0.5f,  0.5f, 0.5f,-0.5f,
          0.5f,-0.5f, 0.5f,  0.5f, 0.5f,-0.5f,  0.5f, 0.5f, 0.5f,
-        // Top (+Y)
         -0.5f, 0.5f, 0.5f,  0.5f, 0.5f, 0.5f,  0.5f, 0.5f,-0.5f,
         -0.5f, 0.5f, 0.5f,  0.5f, 0.5f,-0.5f, -0.5f, 0.5f,-0.5f,
-        // Bottom (-Y)
         -0.5f,-0.5f,-0.5f,  0.5f,-0.5f,-0.5f,  0.5f,-0.5f, 0.5f,
         -0.5f,-0.5f,-0.5f,  0.5f,-0.5f, 0.5f, -0.5f,-0.5f, 0.5f
     };
@@ -193,14 +187,22 @@ public class GLRenderer implements GLSurfaceView.Renderer {
         return fb;
     }
 
-    public void setCartridgeMetadata(String title, int accentRgb) {
+    public void setCartridgeMetadata(String title, int accentRgb, boolean hasCartridge) {
+        mHasCartridge = hasCartridge;
         if (title != null && !title.trim().isEmpty()) {
             mLoadedGameTitle = title.trim();
+        } else {
+            mLoadedGameTitle = "NO CART INSERTED";
         }
         mCartAccentRgb = accentRgb;
+        if (!hasCartridge) {
+            mCartInserted = false;
+            mFocusTv = false;
+        }
     }
 
     public void insertCartridgeAndFocusTv() {
+        if (!mHasCartridge) return;
         mCartInserted = true;
         mFocusTv = true;
     }
@@ -241,7 +243,7 @@ public class GLRenderer implements GLSurfaceView.Renderer {
             int magic = bb.getInt();
             int version = bb.getInt();
             int length = bb.getInt();
-            if (magic != 0x46546C67 || version < 2 || length <= 12) return; // "glTF"
+            if (magic != 0x46546C67 || version < 2 || length <= 12) return;
 
             String jsonText = null;
             byte[] binChunk = null;
@@ -251,9 +253,9 @@ public class GLRenderer implements GLSurfaceView.Renderer {
                 if (chunkLen < 0 || chunkLen > bb.remaining()) break;
                 byte[] chunkData = new byte[chunkLen];
                 bb.get(chunkData);
-                if (chunkType == 0x4E4F534A) { // JSON
+                if (chunkType == 0x4E4F534A) {
                     jsonText = new String(chunkData, "UTF-8").trim();
-                } else if (chunkType == 0x004E4942) { // BIN
+                } else if (chunkType == 0x004E4942) {
                     binChunk = chunkData;
                 }
             }
@@ -286,11 +288,11 @@ public class GLRenderer implements GLSurfaceView.Renderer {
                 ByteBuffer viewBb = ByteBuffer.wrap(binChunk, byteOffset, binChunk.length - byteOffset)
                     .order(ByteOrder.LITTLE_ENDIAN);
                 for (int i = 0; i < count; i++) {
-                    if (compType == 5123) { // UNSIGNED_SHORT
+                    if (compType == 5123) {
                         idxList.add((short) (viewBb.getShort() & 0xFFFF));
-                    } else if (compType == 5125) { // UNSIGNED_INT
+                    } else if (compType == 5125) {
                         idxList.add((short) (viewBb.getInt() & 0xFFFF));
-                    } else if (compType == 5121) { // UNSIGNED_BYTE
+                    } else if (compType == 5121) {
                         idxList.add((short) (viewBb.get() & 0xFF));
                     }
                 }
@@ -362,7 +364,7 @@ public class GLRenderer implements GLSurfaceView.Renderer {
 
         ByteBuffer initTex = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder());
         for (int i = 0; i < 16; i++) {
-            initTex.put((byte) 0x18).put((byte) 0x24).put((byte) 0x38).put((byte) 0xFF);
+            initTex.put((byte) 0x14).put((byte) 0x1E).put((byte) 0x30).put((byte) 0xFF);
         }
         initTex.position(0);
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 4, 4, 0,
@@ -374,7 +376,7 @@ public class GLRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        GLES20.glClearColor(0.06f, 0.07f, 0.10f, 1.0f);
+        GLES20.glClearColor(0.05f, 0.06f, 0.09f, 1.0f);
         setupScene();
     }
 
@@ -487,52 +489,58 @@ public class GLRenderer implements GLSurfaceView.Renderer {
         }
 
         float targetInsert = mCartInserted ? 1.0f : 0.0f;
-        mCartInsertAnim += (targetInsert - mCartInsertAnim) * 0.14f;
+        mCartInsertAnim += (targetInsert - mCartInsertAnim) * 0.16f;
 
-        float targetTv = (mFocusTv && mCartInsertAnim > 0.75f) ? 1.0f : 0.0f;
-        mTvFocusMix += (targetTv - mTvFocusMix) * 0.10f;
+        float targetTv = (mFocusTv && mCartInsertAnim > 0.72f) ? 1.0f : 0.0f;
+        mTvFocusMix += (targetTv - mTvFocusMix) * 0.12f;
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         GLES20.glUseProgram(mProgram);
 
-        // Camera smoothly transitions from 3D Console Lounge to zoomed-in CRT TV screen
-        float camX = (1.0f - mTvFocusMix) * 0.0f + mTvFocusMix * 0.0f;
-        float camY = (1.0f - mTvFocusMix) * 2.2f + mTvFocusMix * 1.45f;
-        float camZ = (1.0f - mTvFocusMix) * 7.8f + mTvFocusMix * 2.55f;
+        float camX = 0.0f;
+        float camY = (1.0f - mTvFocusMix) * 2.15f + mTvFocusMix * 1.45f;
+        float camZ = (1.0f - mTvFocusMix) * 7.6f + mTvFocusMix * 2.50f;
 
         float lookX = 0.0f;
-        float lookY = (1.0f - mTvFocusMix) * 0.6f + mTvFocusMix * 1.45f;
-        float lookZ = (1.0f - mTvFocusMix) * (-1.2f) + mTvFocusMix * (-2.6f);
+        float lookY = (1.0f - mTvFocusMix) * 0.55f + mTvFocusMix * 1.45f;
+        float lookZ = (1.0f - mTvFocusMix) * (-1.1f) + mTvFocusMix * (-2.6f);
 
         Matrix.setLookAtM(mView, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
         Matrix.multiplyMM(mVp, 0, mProj, 0, mView, 0);
 
-        // Room/table floor & CRT Television set (z = -2.8)
-        drawCube(0f, -1.15f, -0.8f, 0f, 14f, 0.25f, 10f, 0.14f, 0.15f, 0.19f, 1f);
-        drawCube(0f, 1.45f, -2.95f, 0f, 4.4f, 3.1f, 1.5f, 0.22f, 0.21f, 0.20f, 1f);
+        // Lounge desk/floor & CRT TV housing + speaker grille + screen
+        drawCube(0f, -1.15f, -0.8f, 0f, 15f, 0.25f, 11f, 0.12f, 0.13f, 0.17f, 1f);
+        drawCube(0f, -0.96f, 1.1f, 0f, 3.3f, 0.10f, 2.5f, 0.19f, 0.21f, 0.26f, 1f);
+        drawCube(0f, 1.45f, -2.95f, 0f, 4.7f, 3.25f, 1.5f, 0.23f, 0.22f, 0.21f, 1f);
+        drawCube(2.05f, 1.45f, -2.16f, 0f, 0.42f, 2.55f, 0.08f, 0.15f, 0.15f, 0.16f, 1f);
         drawTvScreen(0f, 1.45f, -2.18f, 3.6f, 2.55f);
 
-        // N64 Console base (z = 1.1) + GLB model if available
-        drawCube(0f, -0.55f, 1.1f, 0f, 2.5f, 0.72f, 2.0f, 0.34f, 0.36f, 0.42f, 1f);
-        drawCube(0f, -0.15f, 1.1f, 0f, 1.15f, 0.14f, 0.65f, 0.16f, 0.17f, 0.20f, 1f);
-        // Red power LED on N64 front-left
-        float ledG = mCartInserted ? 0.12f : 0.04f;
-        drawCube(-0.85f, -0.35f, 2.12f, 0f, 0.16f, 0.12f, 0.08f, 0.95f, ledG, 0.08f, 1f);
+        // N64 Console body, cartridge slot collar, 4 controller port recesses, power LED & GLB mesh
+        drawCube(0f, -0.55f, 1.1f, 0f, 2.56f, 0.72f, 2.04f, 0.34f, 0.36f, 0.42f, 1f);
+        drawCube(0f, -0.16f, 1.1f, 0f, 1.18f, 0.12f, 0.68f, 0.15f, 0.16f, 0.19f, 1f);
+        for (int p = 0; p < 4; p++) {
+            float px = -0.66f + p * 0.44f;
+            drawCube(px, -0.58f, 2.13f, 0f, 0.32f, 0.22f, 0.06f, 0.14f, 0.15f, 0.18f, 1f);
+        }
+        float ledG = (mHasCartridge && mCartInserted) ? 0.14f : 0.03f;
+        drawCube(-0.98f, -0.34f, 2.13f, 0f, 0.15f, 0.12f, 0.07f, 0.96f, ledG, 0.08f, 1f);
         drawOptionalGlb(0f, -0.18f, 1.1f, 0.65f);
 
-        // Virtual Cartridge: hovers above slot until inserted, then seats cleanly inside
-        float hoverY = 1.15f + 0.10f * (float) Math.sin(mIdlePhase);
-        float seatedY = 0.28f;
-        float cartY = hoverY + (seatedY - hoverY) * mCartInsertAnim;
-        float cartZ = 1.1f;
-        float cartRot = (1.0f - mCartInsertAnim) * (14.0f * (float) Math.sin(mIdlePhase * 0.7f));
+        // Virtual Cartridge when a ROM is selected: hovers above slot until inserted, then seats inside
+        if (mHasCartridge) {
+            float hoverY = 1.12f + 0.09f * (float) Math.sin(mIdlePhase);
+            float seatedY = 0.28f;
+            float cartY = hoverY + (seatedY - hoverY) * mCartInsertAnim;
+            float cartZ = 1.1f;
+            float cartRot = (1.0f - mCartInsertAnim) * (12.0f * (float) Math.sin(mIdlePhase * 0.7f));
 
-        float cr = ((mCartAccentRgb >> 16) & 0xFF) / 255.0f;
-        float cg = ((mCartAccentRgb >> 8) & 0xFF) / 255.0f;
-        float cb = (mCartAccentRgb & 0xFF) / 255.0f;
+            float cr = ((mCartAccentRgb >> 16) & 0xFF) / 255.0f;
+            float cg = ((mCartAccentRgb >> 8) & 0xFF) / 255.0f;
+            float cb = (mCartAccentRgb & 0xFF) / 255.0f;
 
-        drawCube(0f, cartY, cartZ, cartRot, 0.92f, 0.78f, 0.26f, 0.30f, 0.31f, 0.36f, 1f);
-        drawCube(0f, cartY + 0.05f, cartZ + 0.14f, cartRot, 0.70f, 0.44f, 0.03f, cr, cg, cb, 1f);
+            drawCube(0f, cartY, cartZ, cartRot, 0.92f, 0.78f, 0.26f, 0.30f, 0.31f, 0.36f, 1f);
+            drawCube(0f, cartY + 0.05f, cartZ + 0.14f, cartRot, 0.70f, 0.44f, 0.03f, cr, cg, cb, 1f);
+        }
 
         GLES20.glDisableVertexAttribArray(aPosLoc);
         GLES20.glDisableVertexAttribArray(aNormalLoc);
