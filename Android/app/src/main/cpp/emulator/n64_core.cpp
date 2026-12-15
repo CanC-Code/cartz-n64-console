@@ -1445,7 +1445,9 @@ extern "C" void N64Core_BootAndRun(void) {
                      s_cpu.pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29],
                      (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[3],
                      (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5]);
-                for (uint32_t d = 0x800CCF00u; d <= 0x800CCF58u; d += 4u) {
+                LOGI("  F28_CP0 cause=0x%08X epc=0x%08X badv=0x%08X",
+                     s_cpu.cp0[13], s_cpu.cp0[14], s_cpu.cp0[8]);
+                for (uint32_t d = 0x800CCF00u; d <= 0x800CCF98u; d += 4u) {
                     LOGI("  CF28@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
                 }
             }
