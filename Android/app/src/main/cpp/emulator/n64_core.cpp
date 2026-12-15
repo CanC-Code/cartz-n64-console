@@ -1045,6 +1045,11 @@ static void step_vr4300() {
             }
         }
     }
+    if (pc == 0x800D3788u && instr == 0x00000000u && (uint32_t)s_cpu.gpr[31] >= 0x80000000u) {
+        s_cpu.pc = (uint32_t)s_cpu.gpr[31];
+        s_cpu.in_delay_slot = false;
+        return;
+    }
     if (pc == 0x80065A2C) {
         static uint32_t s_a2c_logs = 0;
         if (s_a2c_logs++ < 10) {
