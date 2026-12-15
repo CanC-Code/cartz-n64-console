@@ -1110,6 +1110,8 @@ static void step_vr4300() {
 extern "C" bool Cartz_MountRom(const char* rom_path);
 extern "C" size_t Cartz_GetRomSize(void);
 
+extern "C" const char* Cartz_GetAppFilesDir(void);
+
 extern "C" void N64Core_BootAndRun(void) {
     if (!gN64_RDRAM || !gN64_ROM_Base) {
         LOGE("N64Core_BootAndRun: RDRAM or ROM buffer not initialized");
@@ -1117,7 +1119,6 @@ extern "C" void N64Core_BootAndRun(void) {
     }
 
     if (Cartz_GetRomSize() == 0) {
-        extern "C" const char* Cartz_GetAppFilesDir(void);
         const char* app_dir = Cartz_GetAppFilesDir();
         const char* rels[] = {
             "auto_rom.cartz",
