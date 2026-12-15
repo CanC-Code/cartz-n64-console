@@ -86,7 +86,7 @@ public class TouchControllerView extends View {
 
         // Shoulder buttons and Start
         addButton(10, BUTTON_L, "L", margin + btnR * 1.1f, h * 0.22f, btnR * 0.78f);
-        addButton(11, BUTTON_R, w - margin - btnR * 1.1f, h * 0.22f, btnR * 0.78f);
+        addButton(11, BUTTON_R, "R", w - margin - btnR * 1.1f, h * 0.22f, btnR * 0.78f);
         addButton(12, BUTTON_Z, "Z", w - margin - btnR * 2.3f, h * 0.34f, btnR * 0.80f);
         addButton(13, BUTTON_START, "START", w * 0.5f, h * 0.88f, btnR * 0.78f);
     }
