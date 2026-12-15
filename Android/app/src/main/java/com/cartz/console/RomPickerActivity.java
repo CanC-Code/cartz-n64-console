@@ -58,7 +58,6 @@ public class RomPickerActivity extends Activity {
 
         boolean forcePick = intent != null && intent.getBooleanExtra(EXTRA_FORCE_PICK, false);
         if (!forcePick && findInstalledRom(getFilesDir()) != null) {
-            startBkaService();
             setResult(RESULT_OK);
             finish();
             return;
@@ -138,7 +137,6 @@ public class RomPickerActivity extends Activity {
                 finish();
                 return;
             }
-            startBkaService();
             setResult(RESULT_OK);
         } catch (Exception e) {
             Log.e(TAG, "copy failed: " + e.getMessage());

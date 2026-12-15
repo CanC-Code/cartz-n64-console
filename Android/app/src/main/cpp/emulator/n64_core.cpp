@@ -1112,6 +1112,60 @@ extern "C" size_t Cartz_GetRomSize(void);
 
 extern "C" const char* Cartz_GetAppFilesDir(void);
 
+static std::atomic<bool> g_n64_pending_reboot{false};
+
+extern "C" void N64Core_RequestReboot(void) {
+    g_n64_pending_reboot.store(true);
+}
+
+static void N64Core_LoadMountedRomAndResetCpu(void) {
+    uint8_t hdr[0x1000] = {0};
+    ResourceMgr_HandleDma(hdr, 0, 0x1000);
+    std::memcpy(gN64_ROM_Base, hdr, 0x1000);
+
+    uint32_t entry_pc = be32(hdr + 0x08);
+    if ((entry_pc & 0xF0000000u) != 0x80000000u && (entry_pc & 0xF0000000u) != 0xA0000000u) {
+        entry_pc = 0x80000400u;
+    }
+
+    char title[21] = {0};
+    std::memcpy(title, hdr + 0x20, 20);
+    LOGI("Booting N64 Title='%.20s' EntryPC=0x%08X (romSize=%zu)", title, entry_pc, Cartz_GetRomSize());
+
+    std::memset(gN64_RDRAM, 0, 0x00800000u);
+    uint32_t load_off = 0x00000400u;
+    uint32_t copy_len = ((entry_pc & RDRAM_MASK) > 0x00000400u)
+        ? (((entry_pc & RDRAM_MASK) - 0x00000400u) + 0x00100000u)
+        : 0x00100000u;
+    if (load_off + copy_len > 0x00800000u) {
+        copy_len = 0x00800000u - load_off;
+    }
+    ResourceMgr_HandleDma(gN64_RDRAM + load_off, 0x1000u, copy_len);
+
+    // Standard IPL3 RDRAM boot parameters (0x80000300..0x8000031C)
+    wr_be32(gN64_RDRAM + 0x0300u, 1u);          // osTvType = NTSC (1)
+    wr_be32(gN64_RDRAM + 0x0304u, 0u);          // osRomType = Cartridge (0)
+    wr_be32(gN64_RDRAM + 0x0308u, 0xB0000000u); // osRomBase
+    wr_be32(gN64_RDRAM + 0x030Cu, 0u);          // osResetType = Cold reset (0)
+    wr_be32(gN64_RDRAM + 0x0310u, 0x3Fu);       // osCicId = CIC-6103 (0x3F)
+    wr_be32(gN64_RDRAM + 0x0314u, 1u);          // osVersion
+    wr_be32(gN64_RDRAM + 0x0318u, 0x00800000u); // osMemSize = 8 MB RDRAM
+    wr_be32(gN64_RDRAM + 0x031Cu, 0u);          // osAppNMIBuffer
+
+    uint32_t boot_pc = entry_pc;
+    if (boot_pc == 0x80100400u || boot_pc == 0x80200400u) {
+        boot_pc = 0x80000400u;
+    }
+
+    std::memset(&s_cpu, 0, sizeof(s_cpu));
+    s_cpu.pc = boot_pc;
+    s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL;
+    s_cpu.cp0[12] = 0x34000000u; // SR: FR + CU0 + CU1
+    s_cpu.sp_status = 0x00000001u;
+    wr_be32(&s_cpu.sp_mem[0x1000], 0x000017D7u); // CIC-6103 IPL3 IMEM[0] signature
+    s_cpu.next_vi_line_cyc = 5952ULL;
+}
+
 extern "C" void N64Core_BootAndRun(void) {
     if (!gN64_RDRAM || !gN64_ROM_Base) {
         LOGE("N64Core_BootAndRun: RDRAM or ROM buffer not initialized");
@@ -1164,49 +1218,11 @@ extern "C" void N64Core_BootAndRun(void) {
         }
     }
 
-    uint8_t hdr[0x1000] = {0};
-    ResourceMgr_HandleDma(hdr, 0, 0x1000);
-    std::memcpy(gN64_ROM_Base, hdr, 0x1000);
-
-    uint32_t entry_pc = be32(hdr + 0x08);
-    if ((entry_pc & 0xF0000000u) != 0x80000000u && (entry_pc & 0xF0000000u) != 0xA0000000u) {
-        entry_pc = 0x80000400u;
+    if (Cartz_GetRomSize() > 0) {
+        N64Core_LoadMountedRomAndResetCpu();
+    } else {
+        LOGI("N64Core_BootAndRun: waiting for cartridge insertion...");
     }
-
-    char title[21] = {0};
-    std::memcpy(title, hdr + 0x20, 20);
-    LOGI("Booting N64 Title='%.20s' EntryPC=0x%08X", title, entry_pc);
-
-    uint32_t load_off = 0x00000400u;
-    uint32_t copy_len = ((entry_pc & RDRAM_MASK) > 0x00000400u)
-        ? (((entry_pc & RDRAM_MASK) - 0x00000400u) + 0x00100000u)
-        : 0x00100000u;
-    if (load_off + copy_len > 0x00800000u) {
-        copy_len = 0x00800000u - load_off;
-    }
-    ResourceMgr_HandleDma(gN64_RDRAM + load_off, 0x1000u, copy_len);
-
-    // Standard IPL3 RDRAM boot parameters (0x80000300..0x8000031C)
-    wr_be32(gN64_RDRAM + 0x0300u, 1u);          // osTvType = NTSC (1)
-    wr_be32(gN64_RDRAM + 0x0304u, 0u);          // osRomType = Cartridge (0)
-    wr_be32(gN64_RDRAM + 0x0308u, 0xB0000000u); // osRomBase
-    wr_be32(gN64_RDRAM + 0x030Cu, 0u);          // osResetType = Cold reset (0)
-    wr_be32(gN64_RDRAM + 0x0310u, 0x3Fu);       // osCicId = CIC-6103 (0x3F)
-    wr_be32(gN64_RDRAM + 0x0314u, 1u);          // osVersion
-    wr_be32(gN64_RDRAM + 0x0318u, 0x00800000u); // osMemSize = 8 MB RDRAM
-    wr_be32(gN64_RDRAM + 0x031Cu, 0u);          // osAppNMIBuffer
-
-    uint32_t boot_pc = entry_pc;
-    if (boot_pc == 0x80100400u || boot_pc == 0x80200400u) {
-        boot_pc = 0x80000400u;
-    }
-
-    std::memset(&s_cpu, 0, sizeof(s_cpu));
-    s_cpu.pc = boot_pc;
-    s_cpu.gpr[29] = 0xFFFFFFFF807FFF00ULL;
-    s_cpu.cp0[12] = 0x34000000u; // SR: FR + CU0 + CU1
-    s_cpu.sp_status = 0x00000001u;
-    wr_be32(&s_cpu.sp_mem[0x1000], 0x000017D7u); // CIC-6103 IPL3 IMEM[0] signature
 
     if (gN64_RDRAM && (uint64_t)g_active_fb_offset + (320u * 240u * 2u) <= 0x00800000u) {
         uint16_t* fb16 = reinterpret_cast<uint16_t*>(gN64_RDRAM + g_active_fb_offset);
@@ -1233,6 +1249,15 @@ extern "C" void N64Core_BootAndRun(void) {
     s_cpu.next_vi_line_cyc = CPU_CYCLES_PER_VI_LINE;
 
     while (s_running.load()) {
+        if (g_n64_pending_reboot.exchange(false)) {
+            if (Cartz_GetRomSize() > 0) {
+                N64Core_LoadMountedRomAndResetCpu();
+            }
+        }
+        if (Cartz_GetRomSize() == 0) {
+            usleep(16000);
+            continue;
+        }
         // Step up to next hardware event boundary (max 2048 cycles per slice)
         uint64_t next_evt = s_cpu.next_vi_line_cyc;
         if (s_cpu.pi_busy && s_cpu.pi_done_cyc < next_evt) next_evt = s_cpu.pi_done_cyc;

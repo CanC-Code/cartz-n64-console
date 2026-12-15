@@ -512,6 +512,7 @@ Java_com_cartz_console_NativeBridge_setVirtualInput(JNIEnv* env, jclass clazz, j
 
 
 extern "C" bool Cartz_MountRom(const char* cartz_path);
+extern "C" void N64Core_RequestReboot(void);
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_cartz_console_NativeBridge_nativeMountCartz(JNIEnv* env, jclass /*cls*/, jstring jPath) {
@@ -519,5 +520,8 @@ Java_com_cartz_console_NativeBridge_nativeMountCartz(JNIEnv* env, jclass /*cls*/
     const char* cPath = env->GetStringUTFChars(jPath, nullptr);
     bool ok = Cartz_MountRom(cPath);
     env->ReleaseStringUTFChars(jPath, cPath);
+    if (ok) {
+        N64Core_RequestReboot();
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }

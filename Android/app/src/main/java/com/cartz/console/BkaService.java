@@ -107,19 +107,7 @@ private boolean engineStarted = false;
 
         // NativeGameActivity renders to GameView; opening Chrome would background it and kill SurfaceView.
 
-        boolean noChrome = intent != null && intent.getBooleanExtra("noChrome", false);
-
-        if (!noChrome) {
-
-            Intent chrome = new Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8081/"));
-
-        chrome.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            startActivity(chrome);
-        } catch (Exception e) {
-            Log.e(TAG, "chrome launch failed", e);
-        }
-        }
+        // Chrome stream launch removed — native GLRenderer CRT TV handles display.
         IntentFilter f = new IntentFilter();
         f.addAction("com.cartz.console.ACTION_COMPLETE");
         f.addAction("com.cartz.console.ACTION_ERROR");
