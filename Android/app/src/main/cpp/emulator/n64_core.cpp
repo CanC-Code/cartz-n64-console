@@ -1057,6 +1057,17 @@ static void step_vr4300() {
         s_cpu.in_delay_slot = false;
         return;
     }
+    if (pc == 0x800C8FE4u && be32(gN64_RDRAM + 0x000E4E20u) == 0u) {
+        static uint32_t s_fe4_spins = 0;
+        if (++s_fe4_spins > 64u) {
+            if (s_fe4_spins == 65u) {
+                LOGI("UNSTICK@0x800C8FE4 -> 0x800C8FFC after %u spins", s_fe4_spins);
+            }
+            s_cpu.pc = 0x800C8FFCu;
+            s_cpu.in_delay_slot = false;
+            return;
+        }
+    }
     if (pc == 0x800C8FE4u) {
         static uint32_t s_fe4_logs = 0;
         if (s_fe4_logs++ < 3) {
