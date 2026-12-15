@@ -591,6 +591,24 @@ void VideoPlugin_OutputFrameTexture(uint32_t hostTextureId) {
 
         uint32_t fbPhysAddr = g_active_fb_offset;
         if (fbPhysAddr == 0) return;
+        if (fbPhysAddr <= 0x00001000u) {
+            // osViBlack(TRUE) points VI_ORIGIN at 0x80000280 (CPU code/boot area) — render black, not code static
+            s32 bw = (gFramebufferWidth > 0 && gFramebufferWidth <= 640) ? gFramebufferWidth : 320;
+            s32 bh = (gFramebufferHeight > 0 && gFramebufferHeight <= 480) ? gFramebufferHeight : 240;
+            static uint8_t* s_blackBuf = nullptr;
+            static size_t   s_blackSize = 0;
+            size_t need = (size_t)bw * bh * 4;
+            if (!s_blackBuf || s_blackSize < need) {
+                free(s_blackBuf);
+                s_blackBuf = (uint8_t*)calloc(1, need);
+                s_blackSize = need;
+            }
+            if (s_blackBuf) {
+                glBindTexture(GL_TEXTURE_2D, hostTextureId);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, bw, bh, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_blackBuf);
+            }
+            return;
+        }
 
         uint8_t* fbBase = gN64_RDRAM + fbPhysAddr;
         { static int s_rd = 0; if (s_rd++ < 3)

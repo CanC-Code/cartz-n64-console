@@ -310,10 +310,14 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
         return;
     }
     if (paddr == 0x04400004u) { // VI_ORIGIN
+        uint32_t prev = g_active_fb_offset;
         s_cpu.vi_origin = val & RDRAM_MASK;
         g_active_fb_offset = s_cpu.vi_origin;
         g_bka_frame_gen++;
-        LOGI("VI_ORIGIN write val=0x%08X -> fb_offset=0x%06X pc=0x%08X ra=0x%08X", val, g_active_fb_offset, s_cpu.pc, (uint32_t)s_cpu.gpr[31]);
+        if (g_active_fb_offset != prev) {
+            LOGI("VI_ORIGIN changed 0x%06X -> 0x%06X (val=0x%08X) pc=0x%08X ra=0x%08X",
+                 prev, g_active_fb_offset, val, s_cpu.pc, (uint32_t)s_cpu.gpr[31]);
+        }
         return;
     }
     if (paddr == 0x04400000u) { s_cpu.vi_ctrl    = val; return; }
