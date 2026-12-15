@@ -197,6 +197,8 @@ static void process_pif_joybus() {
     s_cpu.pif_ram[63] = 0x00;
 }
 
+static void trigger_vr4300_exception(uint32_t exc_code, uint32_t bad_vaddr, bool has_bad_vaddr);
+
 static uint32_t mem_read32(uint32_t vaddr) {
     if ((vaddr & 3u) != 0u) {
         trigger_vr4300_exception(4u, vaddr, true); // AdEL
