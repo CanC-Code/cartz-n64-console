@@ -198,6 +198,10 @@ static void process_pif_joybus() {
 }
 
 static uint32_t mem_read32(uint32_t vaddr) {
+    if ((vaddr & 3u) != 0u) {
+        trigger_vr4300_exception(4u, vaddr, true); // AdEL
+        return 0u;
+    }
     uint32_t paddr = vaddr & 0x1FFFFFFFu;
     if (paddr < 0x00800000u) {
         return be32(gN64_RDRAM + paddr);
@@ -258,6 +262,10 @@ static uint32_t mem_read32(uint32_t vaddr) {
 }
 
 static void mem_write32(uint32_t vaddr, uint32_t val) {
+    if ((vaddr & 3u) != 0u) {
+        trigger_vr4300_exception(5u, vaddr, true); // AdES
+        return;
+    }
     uint32_t paddr = vaddr & 0x1FFFFFFFu;
     if (paddr < 0x00800000u) {
         if (paddr == 0x00116750u || paddr == 0x00116770u || paddr == 0x0011A160u || paddr == 0x00119724u) {
