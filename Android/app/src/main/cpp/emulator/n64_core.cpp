@@ -1035,10 +1035,14 @@ static void step_vr4300() {
     }
     if (pc == 0x800D3788u) {
         static uint32_t s_brk_logs = 0;
-        if (s_brk_logs++ < 10) {
-            LOGI("BRK at 0x%08X t4(div)=0x%08X t5=0x%08X mi=0x%02X cnt=0x%08X",
-                 pc, (uint32_t)s_cpu.gpr[12], (uint32_t)s_cpu.gpr[13],
-                 s_cpu.mi_intr, s_cpu.cp0[9]);
+        if (s_brk_logs++ < 6) {
+            LOGI("BRK at 0x%08X instr=0x%08X t4=0x%08X t5=0x%08X a0=0x%08X a1=0x%08X v0=0x%08X ra=0x%08X",
+                 pc, instr, (uint32_t)s_cpu.gpr[12], (uint32_t)s_cpu.gpr[13],
+                 (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5],
+                 (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[31]);
+            for (uint32_t d = 0x800D3770u; d <= 0x800D3798u; d += 4u) {
+                LOGI("  CODE@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
+            }
         }
     }
     if (pc == 0x80065A2C) {
