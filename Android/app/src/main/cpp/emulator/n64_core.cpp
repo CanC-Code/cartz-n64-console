@@ -1388,6 +1388,17 @@ extern "C" void N64Core_BootAndRun(void) {
                 if (gN64_Reg_Base) gN64_Reg_Base[0x00300008 / 4] |= 0x08u;
                 N64_TriggerVirtualVBlankInterrupt();
                 if ((log_tick++ % 60) == 0) {
+        if (s_cpu.pc == 0x800CCDC4u) {
+            static uint32_t s_dc4_tick_dumps = 0;
+            if (s_dc4_tick_dumps++ < 2) {
+                LOGI("DC4_STATE pc=0x%08X ra=0x%08X sp=0x%08X v0=0x%08X a0=0x%08X a1=0x%08X",
+                     s_cpu.pc, (uint32_t)s_cpu.gpr[31], (uint32_t)s_cpu.gpr[29],
+                     (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5]);
+                for (uint32_t d = 0x800CCDA0u; d <= 0x800CCDF0u; d += 4u) {
+                    LOGI("  DC4@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
+                }
+            }
+        }
                     LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
                          (unsigned long long)s_cpu.master_cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
                          s_cpu.cp0[9], s_cpu.cp0[11], s_cpu.mi_intr, s_cpu.mi_intr_mask, g_active_fb_offset);
