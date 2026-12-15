@@ -1040,12 +1040,19 @@ static void step_vr4300() {
                  pc, instr, (uint32_t)s_cpu.gpr[12], (uint32_t)s_cpu.gpr[13],
                  (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5],
                  (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[31]);
-            for (uint32_t d = 0x800D3770u; d <= 0x800D3798u; d += 4u) {
+            for (uint32_t d = 0x800D3770u; d <= 0x800D37B0u; d += 4u) {
                 LOGI("  CODE@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
+            }
+            for (uint32_t d = 0x800D26E0u; d <= 0x800D2710u; d += 4u) {
+                LOGI("  CALLER@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
             }
         }
     }
-    if (pc == 0x800D3788u && instr == 0x00000000u && (uint32_t)s_cpu.gpr[31] >= 0x80000000u) {
+    if (instr == 0x00000000u && pc >= 0x80000200u && (uint32_t)s_cpu.gpr[31] >= 0x80000200u) {
+        static uint32_t s_zero_ret = 0;
+        if (s_zero_ret++ < 20) {
+            LOGI("ZERO_CODE ret pc=0x%08X -> ra=0x%08X", pc, (uint32_t)s_cpu.gpr[31]);
+        }
         s_cpu.pc = (uint32_t)s_cpu.gpr[31];
         s_cpu.in_delay_slot = false;
         return;
