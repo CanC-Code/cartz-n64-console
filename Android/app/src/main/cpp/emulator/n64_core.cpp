@@ -1430,6 +1430,14 @@ extern "C" void N64Core_BootAndRun(void) {
                 }
             }
         }
+        if (s_cpu.pc == 0x80066058u) {
+            static uint32_t s_058_ticks = 0;
+            if (++s_058_ticks >= 2u) {
+                LOGI("UNSTICK_TICK@0x80066058 -> 0x80066060 after %u ticks", s_058_ticks);
+                s_cpu.pc = 0x80066060u;
+                s_cpu.in_delay_slot = false;
+            }
+        }
                     LOGI("CPU tick cycles=%llu pc=0x%08X sr=0x%08X cause=0x%08X cnt=0x%08X cmp=0x%08X mi=0x%02X/%02X fb=0x%06X",
                          (unsigned long long)s_cpu.master_cycles, s_cpu.pc, s_cpu.cp0[12], s_cpu.cp0[13],
                          s_cpu.cp0[9], s_cpu.cp0[11], s_cpu.mi_intr, s_cpu.mi_intr_mask, g_active_fb_offset);
