@@ -993,6 +993,9 @@ static void step_vr4300() {
             s_cpu.pc = pc + 4u;
             step_vr4300();
             s_cpu.in_delay_slot = false;
+            if (s_exc_taken) {
+                return;
+            }
         }
         next_pc = branch_target;
     }
