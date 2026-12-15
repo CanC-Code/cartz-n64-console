@@ -1064,7 +1064,7 @@ static void step_vr4300() {
                  instr, (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5],
                  (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[3],
                  (uint32_t)s_cpu.gpr[8], (uint32_t)s_cpu.gpr[9],
-                 (uint32_t)s_cpu.gpr[31], s_cpu.mi_intr, s_cpu.mi_mask);
+                 (uint32_t)s_cpu.gpr[31], s_cpu.mi_intr, s_cpu.mi_intr_mask);
             for (uint32_t d = 0x800C8FC0u; d <= 0x800C9008u; d += 4u) {
                 LOGI("  FE4@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
             }
