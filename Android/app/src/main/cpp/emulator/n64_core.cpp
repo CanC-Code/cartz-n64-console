@@ -466,14 +466,18 @@ static void mem_write32(uint32_t vaddr, uint32_t val) {
 
             if (task_type == 1u && gN64_RDRAM && dl_addr != 0u && dl_size > 0u) {
                 uint32_t dl_off = dl_addr & RDRAM_MASK;
-                if ((uint64_t)dl_off + dl_size <= 0x00800000u) {
+                uint32_t eff_size = (dl_size <= 0x100u) ? (dl_size * 8u) : dl_size;
+                if (eff_size < 0x1000u && (uint64_t)dl_off + 0x1000u <= 0x00800000u) {
+                    eff_size = 0x1000u;
+                }
+                if ((uint64_t)dl_off + eff_size <= 0x00800000u) {
                     OSTask host_task{};
                     host_task.t.type       = task_type;
                     host_task.t.flags      = task_flags;
                     host_task.t.ucode      = gN64_RDRAM + (ucode_addr & RDRAM_MASK);
                     host_task.t.ucode_data = gN64_RDRAM + (udata_addr & RDRAM_MASK);
                     host_task.t.data_ptr   = gN64_RDRAM + dl_off;
-                    host_task.t.data_size  = dl_size;
+                    host_task.t.data_size  = eff_size;
                     RSP_ProcessGfxTask(&host_task);
                 }
             }

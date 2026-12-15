@@ -82,11 +82,17 @@ public class NativeGameActivity extends Activity {
         }
     }
 
+    private String mLastMountedRomPath = null;
+
     private void mountAndInsertCurrentRom(boolean focusTv) {
         File rom = RomPickerActivity.findInstalledRom(getFilesDir());
         if (rom != null) {
-            boolean ok = NativeBridge.nativeMountCartz(rom.getAbsolutePath());
-            Log.i(TAG, "Mounted ROM: " + rom.getName() + " ok=" + ok);
+            String path = rom.getAbsolutePath();
+            if (!path.equals(mLastMountedRomPath)) {
+                boolean ok = NativeBridge.nativeMountCartz(path);
+                mLastMountedRomPath = path;
+                Log.i(TAG, "Mounted ROM: " + rom.getName() + " ok=" + ok);
+            }
         }
         if (mRenderer != null) {
             if (focusTv) {
