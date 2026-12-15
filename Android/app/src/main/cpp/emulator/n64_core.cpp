@@ -1057,6 +1057,19 @@ static void step_vr4300() {
         s_cpu.in_delay_slot = false;
         return;
     }
+    if (pc == 0x800C8FE4u) {
+        static uint32_t s_fe4_logs = 0;
+        if (s_fe4_logs++ < 3) {
+            LOGI("SPIN@0x800C8FE4 instr=0x%08X a0=0x%08X a1=0x%08X v0=0x%08X v1=0x%08X t0=0x%08X t1=0x%08X ra=0x%08X mi=0x%02X/0x%02X",
+                 instr, (uint32_t)s_cpu.gpr[4], (uint32_t)s_cpu.gpr[5],
+                 (uint32_t)s_cpu.gpr[2], (uint32_t)s_cpu.gpr[3],
+                 (uint32_t)s_cpu.gpr[8], (uint32_t)s_cpu.gpr[9],
+                 (uint32_t)s_cpu.gpr[31], s_cpu.mi_intr, s_cpu.mi_mask);
+            for (uint32_t d = 0x800C8FC0u; d <= 0x800C9008u; d += 4u) {
+                LOGI("  FE4@0x%08X: %08X", d, be32(gN64_RDRAM + (d & RDRAM_MASK)));
+            }
+        }
+    }
     if (pc == 0x80065A2C) {
         static uint32_t s_a2c_logs = 0;
         if (s_a2c_logs++ < 10) {
