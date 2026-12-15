@@ -1107,10 +1107,37 @@ static void step_vr4300() {
     }
 }
 
+extern "C" bool Cartz_MountRom(const char* rom_path);
+extern "C" size_t Cartz_GetRomSize(void);
+
 extern "C" void N64Core_BootAndRun(void) {
     if (!gN64_RDRAM || !gN64_ROM_Base) {
         LOGE("N64Core_BootAndRun: RDRAM or ROM buffer not initialized");
         return;
+    }
+
+    if (Cartz_GetRomSize() == 0) {
+        static const char* kCandidates[] = {
+            "/data/user/0/com.cartz.console/files/auto_rom.cartz",
+            "/data/user/0/com.cartz.console/files/auto_rom.z64",
+            "/data/user/0/com.cartz.console/files/auto_rom.n64",
+            "/data/user/0/com.cartz.console/files/auto_rom.v64",
+            "/data/user/0/com.cartz.console/files/rom_base.bin",
+            "auto_rom.cartz",
+            "auto_rom.z64",
+            "auto_rom.n64",
+            "auto_rom.v64",
+            "rom_base.bin",
+            "/sdcard/ROMs/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64",
+            "/sdcard/ROMs/baserom.us.v80.z64",
+            "/sdcard/Download/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64"
+        };
+        for (const char* cand : kCandidates) {
+            if (Cartz_MountRom(cand)) {
+                LOGI("N64Core_BootAndRun: auto-mounted ROM from %s", cand);
+                break;
+            }
+        }
     }
 
     uint8_t hdr[0x1000] = {0};
