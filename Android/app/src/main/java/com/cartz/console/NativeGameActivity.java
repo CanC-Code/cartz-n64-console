@@ -145,6 +145,7 @@ public class NativeGameActivity extends Activity {
         selectRomBtn.setLayoutParams(selLp);
         selectRomBtn.setOnClickListener(v -> {
             Intent i = new Intent(this, RomPickerActivity.class);
+            i.putExtra(RomPickerActivity.EXTRA_FORCE_PICK, true);
             startActivityForResult(i, REQ_SELECT_ROM);
         });
         topBar.addView(selectRomBtn);

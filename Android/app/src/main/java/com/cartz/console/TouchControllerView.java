@@ -28,11 +28,15 @@ public class TouchControllerView extends View {
     private float stickX = 0.0f;
     private float stickY = 0.0f;
 
-    private final Paint paint = new Paint();
-    private float[] buttonX = new float[16];
-    private float[] buttonY = new float[16];
-    private float[] buttonR = new float[16];
-    private int[] buttonIds = new int[16];
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private final float[] buttonX = new float[16];
+    private final float[] buttonY = new float[16];
+    private final float[] buttonR = new float[16];
+    private final int[] buttonIds = new int[16];
+    private final String[] buttonLabels = new String[16];
 
     private int analogPointerId = -1;
     private float analogCenterX, analogCenterY;
@@ -41,44 +45,55 @@ public class TouchControllerView extends View {
         super(context);
         setFocusable(false);
         setBackgroundColor(Color.TRANSPARENT);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(2.5f);
+        ringPaint.setColor(0x44FFFFFF);
+
+        fillPaint.setStyle(Paint.Style.FILL);
+        fillPaint.setColor(0x16FFFFFF);
+
+        textPaint.setColor(0x77FFFFFF);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(22f);
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        float margin = w * 0.06f;
-        float btnR = w * 0.11f;
-        float yBottom = h * 0.82f;
+        float margin = w * 0.05f;
+        float btnR = Math.min(w, h) * 0.085f;
+        float yBottom = h * 0.80f;
 
         // Right-side face buttons (A, B, C cluster)
-        addButton(0, BUTTON_A, w - margin - btnR, yBottom, btnR);
-        addButton(1, BUTTON_B, w - margin - btnR * 3.5f, yBottom - btnR * 1.4f, btnR);
-        addButton(2, BUTTON_C_UP, w - margin - btnR * 2.2f, yBottom - btnR * 3.0f, btnR * 0.75f);
-        addButton(3, BUTTON_C_DOWN, w - margin - btnR * 2.2f, yBottom - btnR * 0.8f, btnR * 0.75f);
-        addButton(4, BUTTON_C_LEFT, w - margin - btnR * 3.4f, yBottom - btnR * 1.9f, btnR * 0.75f);
-        addButton(5, BUTTON_C_RIGHT, w - margin - btnR * 1.0f, yBottom - btnR * 1.9f, btnR * 0.75f);
+        addButton(0, BUTTON_A, "A", w - margin - btnR, yBottom, btnR);
+        addButton(1, BUTTON_B, "B", w - margin - btnR * 3.2f, yBottom - btnR * 1.2f, btnR);
+        addButton(2, BUTTON_C_UP, "C^", w - margin - btnR * 2.0f, yBottom - btnR * 2.7f, btnR * 0.68f);
+        addButton(3, BUTTON_C_DOWN, "Cv", w - margin - btnR * 2.0f, yBottom - btnR * 0.75f, btnR * 0.68f);
+        addButton(4, BUTTON_C_LEFT, "C<", w - margin - btnR * 3.0f, yBottom - btnR * 1.72f, btnR * 0.68f);
+        addButton(5, BUTTON_C_RIGHT, "C>", w - margin - btnR * 1.0f, yBottom - btnR * 1.72f, btnR * 0.68f);
 
         // Left-side D-pad
-        float dpadX = margin + btnR;
+        float dpadX = margin + btnR * 1.1f;
         float dpadY = h * 0.78f;
-        addButton(6, BUTTON_DPAD_UP, dpadX, dpadY - btnR * 1.1f, btnR * 0.85f);
-        addButton(7, BUTTON_DPAD_DOWN, dpadX, dpadY + btnR * 1.1f, btnR * 0.85f);
-        addButton(8, BUTTON_DPAD_LEFT, dpadX - btnR * 1.1f, dpadY, btnR * 0.85f);
-        addButton(9, BUTTON_DPAD_RIGHT, dpadX + btnR * 1.1f, dpadY, btnR * 0.85f);
+        addButton(6, BUTTON_DPAD_UP, "^", dpadX, dpadY - btnR * 1.05f, btnR * 0.75f);
+        addButton(7, BUTTON_DPAD_DOWN, "v", dpadX, dpadY + btnR * 1.05f, btnR * 0.75f);
+        addButton(8, BUTTON_DPAD_LEFT, "<", dpadX - btnR * 1.05f, dpadY, btnR * 0.75f);
+        addButton(9, BUTTON_DPAD_RIGHT, ">", dpadX + btnR * 1.05f, dpadY, btnR * 0.75f);
 
         // Left analog stick center
-        analogCenterX = margin + btnR * 2.8f;
-        analogCenterY = h * 0.58f;
+        analogCenterX = margin + btnR * 3.4f;
+        analogCenterY = h * 0.56f;
 
         // Shoulder buttons and Start
-        addButton(10, BUTTON_L, margin + btnR * 1.2f, h * 0.16f, btnR * 0.9f);
-        addButton(11, BUTTON_R, w - margin - btnR * 1.2f, h * 0.16f, btnR * 0.9f);
-        addButton(12, BUTTON_Z, w - margin - btnR * 2.0f, h * 0.28f, btnR * 0.95f);
-        addButton(13, BUTTON_START, w * 0.5f, h * 0.25f, btnR * 0.8f);
+        addButton(10, BUTTON_L, "L", margin + btnR * 1.1f, h * 0.22f, btnR * 0.78f);
+        addButton(11, BUTTON_R, w - margin - btnR * 1.1f, h * 0.22f, btnR * 0.78f);
+        addButton(12, BUTTON_Z, "Z", w - margin - btnR * 2.3f, h * 0.34f, btnR * 0.80f);
+        addButton(13, BUTTON_START, "START", w * 0.5f, h * 0.88f, btnR * 0.78f);
     }
 
-    private void addButton(int idx, int id, float x, float y, float r) {
+    private void addButton(int idx, int id, String label, float x, float y, float r) {
         buttonIds[idx] = id;
+        buttonLabels[idx] = label;
         buttonX[idx] = x;
         buttonY[idx] = y;
         buttonR[idx] = r;
@@ -87,17 +102,30 @@ public class TouchControllerView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x33FFFFFF);
+        float stickRadius = Math.min(getWidth(), getHeight()) * 0.12f;
+        float knobRadius = stickRadius * 0.42f;
+
         for (int i = 0; i < 14; i++) {
-            canvas.drawCircle(buttonX[i], buttonY[i], buttonR[i], paint);
+            boolean pressed = (buttonMask & buttonIds[i]) != 0;
+            fillPaint.setColor(pressed ? 0x44FFFFFF : 0x10FFFFFF);
+            ringPaint.setColor(pressed ? 0xAAFFFFFF : 0x38FFFFFF);
+            canvas.drawCircle(buttonX[i], buttonY[i], buttonR[i], fillPaint);
+            canvas.drawCircle(buttonX[i], buttonY[i], buttonR[i], ringPaint);
+            canvas.drawText(buttonLabels[i], buttonX[i], buttonY[i] + 7f, textPaint);
         }
-        paint.setColor(0x22FFFFFF);
-        canvas.drawCircle(analogCenterX, analogCenterY, getWidth() * 0.18f, paint);
-        paint.setColor(0x55FFFFFF);
-        canvas.drawCircle(analogCenterX + stickX * getWidth() * 0.15f,
-                          analogCenterY + stickY * getHeight() * 0.15f,
-                          getWidth() * 0.09f, paint);
+
+        ringPaint.setColor(0x38FFFFFF);
+        fillPaint.setColor(0x10FFFFFF);
+        canvas.drawCircle(analogCenterX, analogCenterY, stickRadius, fillPaint);
+        canvas.drawCircle(analogCenterX, analogCenterY, stickRadius, ringPaint);
+
+        fillPaint.setColor(analogPointerId != -1 ? 0x66FFFFFF : 0x28FFFFFF);
+        canvas.drawCircle(
+            analogCenterX + stickX * (stickRadius - knobRadius),
+            analogCenterY + stickY * (stickRadius - knobRadius),
+            knobRadius,
+            fillPaint
+        );
     }
 
     @Override
@@ -105,11 +133,12 @@ public class TouchControllerView extends View {
         int action = event.getActionMasked();
         int pointerIndex = event.getActionIndex();
         int pointerId = event.getPointerId(pointerIndex);
+        float stickRadius = Math.min(getWidth(), getHeight()) * 0.12f;
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                handleTouchDown(pointerId, event.getX(pointerIndex), event.getY(pointerIndex));
+                handleTouchDown(pointerId, event.getX(pointerIndex), event.getY(pointerIndex), stickRadius);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
@@ -117,7 +146,7 @@ public class TouchControllerView extends View {
                 break;
             case MotionEvent.ACTION_MOVE:
                 for (int i = 0; i < event.getPointerCount(); i++) {
-                    handleTouchMove(event.getPointerId(i), event.getX(i), event.getY(i));
+                    handleTouchMove(event.getPointerId(i), event.getX(i), event.getY(i), stickRadius);
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
@@ -129,10 +158,10 @@ public class TouchControllerView extends View {
         return true;
     }
 
-    private void handleTouchDown(int pointerId, float x, float y) {
-        if (analogPointerId == -1 && isWithin(x, y, analogCenterX, analogCenterY, getWidth() * 0.18f)) {
+    private void handleTouchDown(int pointerId, float x, float y, float stickRadius) {
+        if (analogPointerId == -1 && isWithin(x, y, analogCenterX, analogCenterY, stickRadius)) {
             analogPointerId = pointerId;
-            updateStick(x, y);
+            updateStick(x, y, stickRadius);
             return;
         }
         for (int i = 0; i < 14; i++) {
@@ -158,15 +187,15 @@ public class TouchControllerView extends View {
         }
     }
 
-    private void handleTouchMove(int pointerId, float x, float y) {
+    private void handleTouchMove(int pointerId, float x, float y, float stickRadius) {
         if (pointerId == analogPointerId) {
-            updateStick(x, y);
+            updateStick(x, y, stickRadius);
         }
     }
 
-    private void updateStick(float x, float y) {
-        float dx = (x - analogCenterX) / (getWidth() * 0.15f);
-        float dy = (y - analogCenterY) / (getHeight() * 0.15f);
+    private void updateStick(float x, float y, float stickRadius) {
+        float dx = (x - analogCenterX) / stickRadius;
+        float dy = (y - analogCenterY) / stickRadius;
         float len = (float) Math.sqrt(dx * dx + dy * dy);
         if (len > 1.0f) {
             dx /= len;

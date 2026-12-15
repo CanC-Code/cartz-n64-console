@@ -21,6 +21,7 @@ import java.util.Locale;
 public class RomPickerActivity extends Activity {
     private static final String TAG = "CartZ-RomPicker";
     private static final int REQ_PICK_ROM = 0xDB0B;
+    public static final String EXTRA_FORCE_PICK = "com.cartz.console.EXTRA_FORCE_PICK";
 
     static File findInstalledRom(File filesDir) {
         String[] names = {"auto_rom.cartz", "auto_rom.z64", "auto_rom.n64", "auto_rom.v64"};
@@ -36,8 +37,10 @@ public class RomPickerActivity extends Activity {
         super.onCreate(savedInstanceState);
         Log.i(TAG, "picker onCreate");
 
-        if (findInstalledRom(getFilesDir()) != null) {
+        boolean forcePick = getIntent() != null && getIntent().getBooleanExtra(EXTRA_FORCE_PICK, false);
+        if (!forcePick && findInstalledRom(getFilesDir()) != null) {
             startBkaService();
+            setResult(RESULT_OK);
             finish();
             return;
         }
@@ -81,6 +84,7 @@ public class RomPickerActivity extends Activity {
         if (requestCode != REQ_PICK_ROM) return;
 
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            setResult(RESULT_CANCELED);
             finish();
             return;
         }
@@ -105,6 +109,7 @@ public class RomPickerActivity extends Activity {
                 return;
             }
             startBkaService();
+            setResult(RESULT_OK);
         } catch (Exception e) {
             Log.e(TAG, "copy failed: " + e.getMessage());
         }
