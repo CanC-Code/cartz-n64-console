@@ -1117,25 +1117,48 @@ extern "C" void N64Core_BootAndRun(void) {
     }
 
     if (Cartz_GetRomSize() == 0) {
-        static const char* kCandidates[] = {
-            "/data/user/0/com.cartz.console/files/auto_rom.cartz",
-            "/data/user/0/com.cartz.console/files/auto_rom.z64",
-            "/data/user/0/com.cartz.console/files/auto_rom.n64",
-            "/data/user/0/com.cartz.console/files/auto_rom.v64",
-            "/data/user/0/com.cartz.console/files/rom_base.bin",
+        extern "C" const char* Cartz_GetAppFilesDir(void);
+        const char* app_dir = Cartz_GetAppFilesDir();
+        const char* rels[] = {
             "auto_rom.cartz",
             "auto_rom.z64",
             "auto_rom.n64",
             "auto_rom.v64",
-            "rom_base.bin",
-            "/sdcard/ROMs/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64",
-            "/sdcard/ROMs/baserom.us.v80.z64",
-            "/sdcard/Download/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64"
+            "rom_base.bin"
         };
-        for (const char* cand : kCandidates) {
-            if (Cartz_MountRom(cand)) {
-                LOGI("N64Core_BootAndRun: auto-mounted ROM from %s", cand);
-                break;
+        bool mounted = false;
+        if (app_dir && app_dir[0]) {
+            for (const char* rel : rels) {
+                char full[512];
+                std::snprintf(full, sizeof(full), "%s/%s", app_dir, rel);
+                if (Cartz_MountRom(full)) {
+                    LOGI("N64Core_BootAndRun: auto-mounted ROM from %s", full);
+                    mounted = true;
+                    break;
+                }
+            }
+        }
+        if (!mounted) {
+            static const char* kCandidates[] = {
+                "/data/user/0/com.cartz.console/files/auto_rom.cartz",
+                "/data/user/0/com.cartz.console/files/auto_rom.z64",
+                "/data/user/0/com.cartz.console/files/auto_rom.n64",
+                "/data/user/0/com.cartz.console/files/auto_rom.v64",
+                "/data/user/0/com.cartz.console/files/rom_base.bin",
+                "auto_rom.cartz",
+                "auto_rom.z64",
+                "auto_rom.n64",
+                "auto_rom.v64",
+                "rom_base.bin",
+                "/sdcard/ROMs/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64",
+                "/sdcard/ROMs/baserom.us.v80.z64",
+                "/sdcard/Download/Diddy Kong Racing (USA) (En,Fr) (Rev A).z64"
+            };
+            for (const char* cand : kCandidates) {
+                if (Cartz_MountRom(cand)) {
+                    LOGI("N64Core_BootAndRun: auto-mounted ROM from %s", cand);
+                    break;
+                }
             }
         }
     }

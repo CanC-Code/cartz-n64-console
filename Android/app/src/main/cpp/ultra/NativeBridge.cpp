@@ -224,6 +224,10 @@ void* game_thread_fn(void* arg) {
 
 extern "C" {
 
+extern "C" const char* Cartz_GetAppFilesDir(void) {
+    return g_otrPath.empty() ? nullptr : g_otrPath.c_str();
+}
+
 JNIEXPORT void JNICALL
 Java_com_cartz_console_NativeBridge_nativeInit(JNIEnv* env, jclass clazz, jobject context) {
     if (g_jvm == nullptr) {
