@@ -1033,7 +1033,7 @@ static void step_vr4300() {
         }
     }
     if (next_pc < 0x80000000u) {
-        if (!s_cpu.in_delay_slot && instr == 0x0320F809u && next_pc == 0x03400008u) {
+        if (!s_cpu.in_delay_slot && (next_pc == 0x03400008u || next_pc < 0x00001000u)) {
             next_pc = after_slot;
         }
     }
